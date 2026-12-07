@@ -1,0 +1,9 @@
+
+/map/*
+!/map/.gitkeep
+
+/index.json
+
+/build/
+/e2e-tests/build/
+

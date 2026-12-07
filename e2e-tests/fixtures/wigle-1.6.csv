@@ -1,0 +1,6 @@
+WigleWifi-1.6,appRelease=wifimap-e2e,model=test,release=1,device=e2e,display=none,board=test,brand=wifimap,star=Sol,body=3,subBody=0
+MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,CurrentLongitude,AltitudeMeters,AccuracyMeters,RCOIs,MfgrId,Type
+AA:BB:CC:DD:EE:01,"Cafe, Guest","[WPA2-PSK-CCMP][ESS]",2020-01-02 03:04:05,1,2412,-50,52.5000,13.4000,10,5,,,WIFI
+AA:BB:CC:DD:EE:01,"Cafe, Guest","[WPA2-PSK-CCMP][ESS]",2020-01-02 03:04:10,1,2412,-45,52.5001,13.4001,10,5,,,WIFI
+AA:BB:CC:DD:EE:02,OpenNet,[OPEN][ESS],2020-01-02 03:04:06,36,5180,-70,52.5002,13.4002,10,8,,,WIFI
+12345,CellNetwork,,2020-01-02 03:04:07,,,,52.5000,13.4000,10,8,,,LTE
