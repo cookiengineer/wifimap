@@ -1,0 +1,14 @@
+Embedded data and styles
+========================
+
+cities-europe.json
+  Derived from the GeoNames cities5000 dump, filtered to European countries.
+  Source: https://download.geonames.org/export/dump/
+  License: Creative Commons Attribution 4.0 (CC BY 4.0)
+  Attribution: © GeoNames contributors
+
+protomaps-light.json
+  Protomaps Basemaps style, generated from protomaps/basemaps.
+  Source: https://github.com/protomaps/basemaps
+  License: BSD-3-Clause (style code)
+  Map data: © OpenStreetMap contributors, ODbL

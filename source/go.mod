@@ -2,7 +2,11 @@ module wifimap
 
 go 1.27.4
 
-require github.com/protomaps/go-pmtiles v1.31.2
+require (
+	github.com/godbus/dbus/v5 v5.2.4
+	github.com/protomaps/go-pmtiles v1.31.2
+	golang.org/x/text v0.35.0
+)
 
 require (
 	cel.dev/expr v0.25.1 // indirect
@@ -83,7 +87,6 @@ require (
 	golang.org/x/sync v0.20.0 // indirect
 	golang.org/x/sys v0.42.0 // indirect
 	golang.org/x/term v0.41.0 // indirect
-	golang.org/x/text v0.35.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 	golang.org/x/xerrors v0.0.0-20240716161551-93cc26a95ae9 // indirect
 	google.golang.org/api v0.271.0 // indirect

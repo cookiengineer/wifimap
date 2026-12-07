@@ -6,4 +6,6 @@
 
 /build/
 /e2e-tests/build/
+/.env
+/testdata/wigle/raw/
 

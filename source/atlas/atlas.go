@@ -34,6 +34,20 @@ type Atlas struct {
 	Metadata    map[string]string `json:"metadata,omitempty"`
 }
 
+// Covers reports whether the atlas bounds contain the requested bounds.
+func Covers(atlas *Atlas, bounds geo.Bounds) bool {
+	if atlas == nil {
+		return false
+	}
+	// Tile extraction rounds the archive header to tile edges, so allow a
+	// small edge tolerance instead of re-downloading for a few missing metres.
+	const epsilon = 0.01
+	return atlas.BBox.Min.Lat <= bounds.Min.Lat+epsilon &&
+		atlas.BBox.Min.Lon <= bounds.Min.Lon+epsilon &&
+		atlas.BBox.Max.Lat >= bounds.Max.Lat-epsilon &&
+		atlas.BBox.Max.Lon >= bounds.Max.Lon-epsilon
+}
+
 // TileExtension returns the file extension used by the archive's tiles.
 func (a *Atlas) TileExtension() string {
 	switch a.TileType {

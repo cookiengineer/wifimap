@@ -64,6 +64,10 @@ func ParseBBox(value string) (geo.Bounds, error) {
 	return bounds, nil
 }
 
+// DefaultAverageTileBytes approximates a compressed Protomaps vector tile.
+// Sampled regional atlases average roughly 30-37 KB per tile.
+const DefaultAverageTileBytes uint64 = 32 << 10
+
 // MakePlan counts tiles for a bounding box and zoom range.
 func MakePlan(bounds geo.Bounds, minZoom, maxZoom int) Plan {
 	plan := Plan{
@@ -71,7 +75,7 @@ func MakePlan(bounds geo.Bounds, minZoom, maxZoom int) Plan {
 		MinZoom:     minZoom,
 		MaxZoom:     maxZoom,
 		TilesByZoom: map[int]uint64{},
-		AverageTile: 8000,
+		AverageTile: DefaultAverageTileBytes,
 	}
 	for zoom := minZoom; zoom <= maxZoom; zoom++ {
 		minX, minY, maxX, maxY := geo.TileRange(bounds, zoom)

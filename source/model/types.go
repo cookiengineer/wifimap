@@ -31,11 +31,12 @@ type Observation struct {
 // contains only the values needed to position the observations; the complete
 // GPS track lives in gps.jsonl.
 type FixSummary struct {
-	Lat   float64  `json:"lat"`
-	Lon   float64  `json:"lon"`
-	EPHM  *float64 `json:"eph_m,omitempty"`
-	AgeMS int64    `json:"age_ms,omitempty"`
-	Mode  int      `json:"mode,omitempty"`
+	Lat    float64  `json:"lat"`
+	Lon    float64  `json:"lon"`
+	EPHM   *float64 `json:"eph_m,omitempty"`
+	AgeMS  int64    `json:"age_ms,omitempty"`
+	Mode   int      `json:"mode,omitempty"`
+	Source string   `json:"source,omitempty"`
 }
 
 // ScanBatch is one scan of one or more access points.
@@ -87,4 +88,7 @@ type Session struct {
 	Device    map[string]string `json:"device,omitempty"`
 	Notes     string            `json:"notes,omitempty"`
 	Wigle     *WigleProvenance  `json:"wigle,omitempty"`
+	Area      string            `json:"area,omitempty"`
+	Atlas     string            `json:"atlas,omitempty"`
+	Points    string            `json:"points,omitempty"`
 }

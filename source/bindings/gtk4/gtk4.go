@@ -45,6 +45,7 @@ extern void *gtk4LabelNew(const char *text);
 extern void gtk4LabelSetText(void *lbl, const char *text);
 extern void gtk4LabelSetMarkup(void *lbl, const char *markup);
 extern void gtk4LabelSetWrap(void *lbl, int v);
+extern void gtk4LabelSetMaxWidthChars(void *lbl, int chars);
 extern void gtk4LabelSetXAlign(void *lbl, float a);
 extern const char *gtk4LabelGetText(void *lbl);
 extern void *gtk4ImageNewFromIconName(const char *name);
@@ -76,6 +77,14 @@ extern int gtk4ListBoxRowGetIndex(void *row);
 extern void *gtk4ScrolledWindowNew(void);
 extern void gtk4ScrolledWindowSetChild(void *sw, void *child);
 extern void gtk4ScrolledWindowSetPolicy(void *sw, int h, int v);
+extern void *gtk4PanedNew(int orientation);
+extern void gtk4PanedSetStartChild(void *paned, void *child);
+extern void gtk4PanedSetEndChild(void *paned, void *child);
+extern void gtk4PanedSetPosition(void *paned, int position);
+extern void gtk4PanedSetResizeStartChild(void *paned, int resize);
+extern void gtk4PanedSetResizeEndChild(void *paned, int resize);
+extern void gtk4PanedSetShrinkStartChild(void *paned, int shrink);
+extern void gtk4PanedSetShrinkEndChild(void *paned, int shrink);
 extern void *gtk4ScaleNew(int orientation);
 extern void *gtk4ScaleNewWithRange(int orientation, double min, double max, double step);
 extern double gtk4ScaleGetValue(void *s);
@@ -104,7 +113,10 @@ extern void gtk4WidgetShow(void *w);
 extern void gtk4WidgetHide(void *w);
 extern void gtk4WidgetSetSensitive(void *w, int v);
 extern void gtk4WidgetSetCanTarget(void *w, int v);
+extern void gtk4WidgetGrabFocus(void *w);
 extern void gtk4WidgetSetSizeRequest(void *w, int width, int height);
+extern int gtk4WidgetGetWidth(void *w);
+extern int gtk4WidgetGetHeight(void *w);
 extern void gtk4WidgetSetHExpand(void *w, int v);
 extern void gtk4WidgetSetVExpand(void *w, int v);
 extern void gtk4WidgetSetHAlign(void *w, int a);
@@ -297,7 +309,10 @@ func (w *Widget) Show()                     { C.gtk4WidgetShow(w.ptr) }
 func (w *Widget) Hide()                     { C.gtk4WidgetHide(w.ptr) }
 func (w *Widget) SetSensitive(v bool)       { C.gtk4WidgetSetSensitive(w.ptr, cbool(v)) }
 func (w *Widget) SetCanTarget(v bool)       { C.gtk4WidgetSetCanTarget(w.ptr, cbool(v)) }
+func (w *Widget) GrabFocus()                { C.gtk4WidgetGrabFocus(w.ptr) }
 func (w *Widget) SetSizeRequest(wd, ht int) { C.gtk4WidgetSetSizeRequest(w.ptr, C.int(wd), C.int(ht)) }
+func (w *Widget) Width() int                { return int(C.gtk4WidgetGetWidth(w.ptr)) }
+func (w *Widget) Height() int               { return int(C.gtk4WidgetGetHeight(w.ptr)) }
 func (w *Widget) SetHExpand(v bool)         { C.gtk4WidgetSetHExpand(w.ptr, cbool(v)) }
 func (w *Widget) SetVExpand(v bool)         { C.gtk4WidgetSetVExpand(w.ptr, cbool(v)) }
 func (w *Widget) SetHAlign(a Align)         { C.gtk4WidgetSetHAlign(w.ptr, C.int(a)) }
@@ -517,9 +532,10 @@ func (l *Label) SetMarkup(m string) {
 	defer C.free(unsafe.Pointer(cm))
 	C.gtk4LabelSetMarkup(l.ptr, cm)
 }
-func (l *Label) SetWrap(v bool)      { C.gtk4LabelSetWrap(l.ptr, cbool(v)) }
-func (l *Label) SetXAlign(a float64) { C.gtk4LabelSetXAlign(l.ptr, C.float(a)) }
-func (l *Label) Text() string        { return C.GoString(C.gtk4LabelGetText(l.ptr)) }
+func (l *Label) SetWrap(v bool)         { C.gtk4LabelSetWrap(l.ptr, cbool(v)) }
+func (l *Label) SetMaxWidthChars(n int) { C.gtk4LabelSetMaxWidthChars(l.ptr, C.int(n)) }
+func (l *Label) SetXAlign(a float64)    { C.gtk4LabelSetXAlign(l.ptr, C.float(a)) }
+func (l *Label) Text() string           { return C.GoString(C.gtk4LabelGetText(l.ptr)) }
 
 type Image struct{ Widget }
 
@@ -632,6 +648,31 @@ func (sw *ScrolledWindow) SetPolicy(h, v PolicyType) {
 func (sw *ScrolledWindow) SetPropagateNaturalHeight(v bool) {}
 func (sw *ScrolledWindow) SetPropagateNaturalWidth(v bool)  {}
 
+type Paned struct{ Widget }
+
+func PanedNew(o Orientation) *Paned { return &Paned{Widget{ptr: C.gtk4PanedNew(C.int(o))}} }
+func (p *Paned) SetStartChild(child *Widget) {
+	C.gtk4PanedSetStartChild(p.ptr, child.ptr)
+}
+func (p *Paned) SetEndChild(child *Widget) {
+	C.gtk4PanedSetEndChild(p.ptr, child.ptr)
+}
+func (p *Paned) SetPosition(position int) {
+	C.gtk4PanedSetPosition(p.ptr, C.int(position))
+}
+func (p *Paned) SetResizeStartChild(v bool) {
+	C.gtk4PanedSetResizeStartChild(p.ptr, cbool(v))
+}
+func (p *Paned) SetResizeEndChild(v bool) {
+	C.gtk4PanedSetResizeEndChild(p.ptr, cbool(v))
+}
+func (p *Paned) SetShrinkStartChild(v bool) {
+	C.gtk4PanedSetShrinkStartChild(p.ptr, cbool(v))
+}
+func (p *Paned) SetShrinkEndChild(v bool) {
+	C.gtk4PanedSetShrinkEndChild(p.ptr, cbool(v))
+}
+
 type Scale struct{ Widget }
 
 func ScaleNew(o Orientation) *Scale { return &Scale{Widget{ptr: C.gtk4ScaleNew(C.int(o))}} }
@@ -669,6 +710,7 @@ func (e *Entry) SetPlaceholder(t string) {
 func (e *Entry) SetVisibility(v bool) { C.gtk4EntrySetVisibility(e.ptr, cbool(v)) }
 func (e *Entry) GetVisibility() bool  { return C.gtk4EntryGetVisibility(e.ptr) != 0 }
 func (e *Entry) OnChanged(fn func())  { gsigVoid(e.ptr, "changed", fn) }
+func (e *Entry) OnActivate(fn func()) { gsigVoid(e.ptr, "activate", fn) }
 
 type CSS struct{ ptr unsafe.Pointer }
 

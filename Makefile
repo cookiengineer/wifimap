@@ -10,16 +10,28 @@ NONROOT_ARTIFACTS := $(abspath $(BUILD_DIR)/e2e-nonroot-artifacts)
 SUDO_USER    ?= $(shell logname 2>/dev/null || echo $(USER))
 SUDO_UID     ?= $(shell id -u $(SUDO_USER) 2>/dev/null)
 SUDO_GID     ?= $(shell id -g $(SUDO_USER) 2>/dev/null)
+DATA         ?= $(HOME)/.local/share/wifimap
+ATLAS        ?= berlin-de.pmtiles
+TOOLCHAIN    := toolchain
+CITIES_INPUT ?=
+CITIES_OUTPUT ?= source/assets/cities-europe.json
 
-.PHONY: all build wifimap mapspike test e2e e2e-build e2e-iw e2e-nmcli e2e-kismet e2e-clean logs clean help
+.PHONY: all build wifimap mapspike import-tool generate-cities kml-fixtures kml-seed cache-migrate cache-points seed-wigle test e2e e2e-build e2e-iw e2e-nmcli e2e-kismet e2e-clean logs clean help
 
 all: build
 
 help:
 	@echo "Targets:"
-	@echo "  make build       build wifimapctl"
+	@echo "  make build       build wifimapctl and wifimap-import"
 	@echo "  make wifimap     build the GTK app (needs libshumate)"
 	@echo "  make mapspike    build the libshumate + Protomaps spike (needs libshumate)"
+	@echo "  make import-tool build the wifimap-import CLI"
+	@echo "  make generate-cities regenerate source/assets/cities-europe.json from GeoNames"
+	@echo "  make kml-fixtures convert testdata/wigle/raw KML into sanitized fixtures"
+	@echo "  make kml-seed    seed $(DATA) from testdata/wigle/raw KML"
+	@echo "  make cache-migrate move old atlases into the XDG cache"
+	@echo "  make cache-points generate points/$(ATLAS:.pmtiles=.jsonl)"
+	@echo "  make seed-wigle  seed $(DATA) from testdata/wigle"
 	@echo "  make test        run unit tests and the non-privileged e2e import test"
 	@echo "  make e2e         run the privileged Wi-Fi/GPS e2e suite as root"
 	@echo "  make e2e-iw      run only iw hardware tests"
@@ -30,20 +42,52 @@ help:
 
 build:
 	@mkdir -p $(BUILD_DIR)
-	cd source && $(GO) build -o ../$(BUILD_DIR)/wifimapctl ./cmd/wifimapctl
+	cd source && $(GO) build -o ../$(BUILD_DIR)/wifimapctl ./cmds/wifimapctl
+	cd source && $(GO) build -o ../$(BUILD_DIR)/wifimap-import ./cmds/wifimap-import
 
 wifimap: build
 	@pkg-config --exists shumate-1.0 || (echo "libshumate-1.0 not found; install libshumate first"; exit 1)
 	@mkdir -p $(BUILD_DIR)
-	cd source && $(GO) build -tags shumate -o ../$(BUILD_DIR)/wifimap ./cmd/wifimap
+	cd source && $(GO) build -tags shumate -o ../$(BUILD_DIR)/wifimap ./cmds/wifimap
+
+import-tool:
+	@mkdir -p $(BUILD_DIR)
+	cd source && $(GO) build -o ../$(BUILD_DIR)/wifimap-import ./cmds/wifimap-import
+
+generate-cities:
+	cd $(TOOLCHAIN) && $(GO) run ./generate-cities \
+		--output "$(abspath $(CITIES_OUTPUT))"$(if $(CITIES_INPUT), --input "$(abspath $(CITIES_INPUT))")
+
+kml-fixtures: import-tool
+	./$(BUILD_DIR)/wifimap-import kml \
+		--input testdata/wigle/raw \
+		--output testdata/wigle/kml \
+		--area-map testdata/wigle/kml/areas.json \
+		--sanitize
+
+kml-seed: import-tool
+	./$(BUILD_DIR)/wifimap-import kml \
+		--input testdata/wigle/raw \
+		--data "$(DATA)" \
+		--area-map testdata/wigle/kml/areas.json
+
+cache-migrate: build
+	./$(BUILD_DIR)/wifimapctl cache migrate --data "$(DATA)"
+
+cache-points: build
+	./$(BUILD_DIR)/wifimapctl cache points --data "$(DATA)" --atlas "$(ATLAS)"
+
+seed-wigle: build
+	./$(BUILD_DIR)/wifimapctl wigle seed --fixture testdata/wigle --data "$(DATA)"
 
 mapspike:
 	@pkg-config --exists shumate-1.0 || (echo "libshumate-1.0 not found; install libshumate first"; exit 1)
 	@mkdir -p $(BUILD_DIR)
-	cd source && $(GO) build -tags shumate -o ../$(BUILD_DIR)/wifimap-mapspike ./cmd/wifimap-mapspike
+	cd source && $(GO) build -tags shumate -o ../$(BUILD_DIR)/wifimap-mapspike ./cmds/wifimap-mapspike
 
 test: build
 	cd source && $(GO) test ./...
+	cd $(TOOLCHAIN) && $(GO) test ./...
 	cd $(E2E_DIR) && \
 		WIFIMAP_E2E_ALLOW_NONROOT=1 \
 		WIFIMAPCTL="$(WIFIMAPCTL)" \

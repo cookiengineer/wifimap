@@ -130,6 +130,7 @@ void *gtk4LabelNew(const char *text) { return gtk_label_new(text); }
 void gtk4LabelSetText(void *lbl, const char *text) { gtk_label_set_text((GtkLabel*)lbl, text); }
 void gtk4LabelSetMarkup(void *lbl, const char *markup) { gtk_label_set_markup((GtkLabel*)lbl, markup); }
 void gtk4LabelSetWrap(void *lbl, int v) { gtk_label_set_wrap((GtkLabel*)lbl, v); }
+void gtk4LabelSetMaxWidthChars(void *lbl, int chars) { gtk_label_set_max_width_chars((GtkLabel*)lbl, chars); }
 void gtk4LabelSetXAlign(void *lbl, float a) { gtk_label_set_xalign((GtkLabel*)lbl, a); }
 const char *gtk4LabelGetText(void *lbl) { return gtk_label_get_text((GtkLabel*)lbl); }
 
@@ -168,6 +169,15 @@ int gtk4ListBoxRowGetIndex(void *row) { return gtk_list_box_row_get_index((GtkLi
 void *gtk4ScrolledWindowNew(void) { return gtk_scrolled_window_new(); }
 void gtk4ScrolledWindowSetChild(void *sw, void *child) { gtk_scrolled_window_set_child((GtkScrolledWindow*)sw, (GtkWidget*)child); }
 void gtk4ScrolledWindowSetPolicy(void *sw, int h, int v) { gtk_scrolled_window_set_policy((GtkScrolledWindow*)sw, h, v); }
+
+void *gtk4PanedNew(int orientation) { return gtk_paned_new((GtkOrientation)orientation); }
+void gtk4PanedSetStartChild(void *paned, void *child) { gtk_paned_set_start_child((GtkPaned*)paned, (GtkWidget*)child); }
+void gtk4PanedSetEndChild(void *paned, void *child) { gtk_paned_set_end_child((GtkPaned*)paned, (GtkWidget*)child); }
+void gtk4PanedSetPosition(void *paned, int position) { gtk_paned_set_position((GtkPaned*)paned, position); }
+void gtk4PanedSetResizeStartChild(void *paned, int resize) { gtk_paned_set_resize_start_child((GtkPaned*)paned, resize); }
+void gtk4PanedSetResizeEndChild(void *paned, int resize) { gtk_paned_set_resize_end_child((GtkPaned*)paned, resize); }
+void gtk4PanedSetShrinkStartChild(void *paned, int shrink) { gtk_paned_set_shrink_start_child((GtkPaned*)paned, shrink); }
+void gtk4PanedSetShrinkEndChild(void *paned, int shrink) { gtk_paned_set_shrink_end_child((GtkPaned*)paned, shrink); }
 
 void *gtk4ScaleNew(int orientation) {
 	GtkAdjustment *adj = gtk_adjustment_new(0, 0, 100, 1, 10, 0);
@@ -220,6 +230,8 @@ void gtk4WidgetShow(void *w) { gtk_widget_set_visible((GtkWidget*)w, TRUE); }
 void gtk4WidgetHide(void *w) { gtk_widget_set_visible((GtkWidget*)w, FALSE); }
 void gtk4WidgetSetSensitive(void *w, int v) { gtk_widget_set_sensitive((GtkWidget*)w, v); }
 void gtk4WidgetSetSizeRequest(void *w, int width, int height) { gtk_widget_set_size_request((GtkWidget*)w, width, height); }
+int gtk4WidgetGetWidth(void *w) { return gtk_widget_get_width((GtkWidget*)w); }
+int gtk4WidgetGetHeight(void *w) { return gtk_widget_get_height((GtkWidget*)w); }
 void gtk4WidgetSetHExpand(void *w, int v) { gtk_widget_set_hexpand((GtkWidget*)w, v); }
 void gtk4WidgetSetVExpand(void *w, int v) { gtk_widget_set_vexpand((GtkWidget*)w, v); }
 void gtk4WidgetSetHAlign(void *w, int a) { gtk_widget_set_halign((GtkWidget*)w, a); }
@@ -880,4 +892,8 @@ void gtk4OverlayAddOverlay(void *overlay, void *child) {
 
 void gtk4WidgetSetCanTarget(void *widget, int value) {
 	gtk_widget_set_can_target(GTK_WIDGET(widget), value ? TRUE : FALSE);
+}
+
+void gtk4WidgetGrabFocus(void *widget) {
+	gtk_widget_grab_focus(GTK_WIDGET(widget));
 }

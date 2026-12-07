@@ -33,6 +33,31 @@ func TestTileBoundsAndRange(t *testing.T) {
 	}
 }
 
+func TestZoomForBounds(t *testing.T) {
+	bounds := BoundsAround(Point{Lat: 52.52, Lon: 13.405}, 15000)
+	zoom := ZoomForBounds(bounds, 1200, 800, 24)
+	if zoom < 10 || zoom > 15 {
+		t.Fatalf("unexpected zoom: %.2f", zoom)
+	}
+	if ZoomForBounds(bounds, 0, 0, 24) != 0 {
+		t.Fatal("zero-sized viewport should return zoom 0")
+	}
+}
+
+func TestBoundsAround(t *testing.T) {
+	center := Point{Lat: 52.37, Lon: 4.89}
+	bounds := BoundsAround(center, 15000)
+	if !bounds.Contains(center) {
+		t.Fatalf("bounds do not contain center: %+v", bounds)
+	}
+	if DistanceMeters(center, Point{Lat: bounds.Max.Lat, Lon: center.Lon}) < 14000 {
+		t.Fatalf("north bound too close: %+v", bounds)
+	}
+	if DistanceMeters(center, Point{Lat: center.Lat, Lon: bounds.Max.Lon}) < 9000 {
+		t.Fatalf("east bound too close: %+v", bounds)
+	}
+}
+
 func TestDestination(t *testing.T) {
 	start := Point{Lat: 52.52, Lon: 13.405}
 	end := Destination(start, 90, 1000)

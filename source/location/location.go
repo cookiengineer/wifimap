@@ -38,6 +38,10 @@ func New(name string, opts Options) (Provider, error) {
 		return newMock(opts), nil
 	case "gpsd":
 		return newGPSD(opts.Address)
+	case "geoclue", "geoclue2":
+		return NewGeoClue("")
+	case "auto", "chain":
+		return AutoChain(opts.Address), nil
 	default:
 		return nil, fmt.Errorf("unknown GPS provider %q", name)
 	}

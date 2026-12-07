@@ -70,6 +70,9 @@ type NewSessionOptions struct {
 	Device map[string]string
 	Notes  string
 	Wigle  *model.WigleProvenance
+	Area   string
+	Atlas  string
+	Points string
 }
 
 // SessionWriter owns the open JSONL files of a session.
@@ -115,6 +118,9 @@ func (s *Store) NewSession(opts NewSessionOptions) (*SessionWriter, error) {
 			Device:    opts.Device,
 			Notes:     opts.Notes,
 			Wigle:     opts.Wigle,
+			Area:      opts.Area,
+			Atlas:     opts.Atlas,
+			Points:    opts.Points,
 		},
 	}
 
@@ -352,6 +358,33 @@ func LatestScan(dir string) (model.ScanBatch, bool, error) {
 	var batch model.ScanBatch
 	ok, err := readLastJSONLine(filepath.Join(dir, ScansFile), &batch)
 	return batch, ok, err
+}
+
+// ReadFixes returns all GPS fixes in a session.
+func ReadFixes(dir string) ([]model.GPSFix, error) {
+	file, err := os.Open(filepath.Join(dir, GPSFile))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer file.Close()
+	var fixes []model.GPSFix
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 64*1024), 8*1024*1024)
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var fix model.GPSFix
+		if err := json.Unmarshal(line, &fix); err != nil {
+			continue
+		}
+		fixes = append(fixes, fix)
+	}
+	return fixes, scanner.Err()
 }
 
 func readLastJSONLine(path string, out any) (bool, error) {

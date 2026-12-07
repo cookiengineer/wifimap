@@ -55,6 +55,19 @@ func (b Bounds) Center() Point {
 	return Point{Lat: (b.Min.Lat + b.Max.Lat) / 2, Lon: (b.Min.Lon + b.Max.Lon) / 2}
 }
 
+// BoundsAround returns a bounding box enclosing a circle of radiusMeters
+// around center.
+func BoundsAround(center Point, radiusMeters float64) Bounds {
+	north := Destination(center, 0, radiusMeters)
+	south := Destination(center, 180, radiusMeters)
+	east := Destination(center, 90, radiusMeters)
+	west := Destination(center, 270, radiusMeters)
+	return Bounds{
+		Min: Point{Lat: south.Lat, Lon: west.Lon},
+		Max: Point{Lat: north.Lat, Lon: east.Lon},
+	}
+}
+
 // Valid reports whether the point is a plausible WGS84 coordinate.
 func (p Point) Valid() bool {
 	return p.Lat >= -90 && p.Lat <= 90 && p.Lon >= -180 && p.Lon <= 180
@@ -121,6 +134,47 @@ func normalizeLon(lon float64) float64 {
 		lon += 360
 	}
 	return lon
+}
+
+// ZoomForBounds returns the fractional zoom level that fits bounds into a
+// viewport of width x height pixels with optional padding.
+func ZoomForBounds(bounds Bounds, width, height, padding float64) float64 {
+	if width <= 0 || height <= 0 {
+		return 0
+	}
+	if padding < 0 {
+		padding = 0
+	}
+	usableWidth := width - 2*padding
+	usableHeight := height - 2*padding
+	if usableWidth <= 1 || usableHeight <= 1 {
+		return 0
+	}
+	minLon := math.Max(-180, math.Min(180, bounds.Min.Lon))
+	maxLon := math.Max(-180, math.Min(180, bounds.Max.Lon))
+	north := math.Min(85.05112878, math.Max(-85.05112878, bounds.Max.Lat))
+	south := math.Min(85.05112878, math.Max(-85.05112878, bounds.Min.Lat))
+	dx := math.Abs((maxLon - minLon) / 360)
+	dy := math.Abs(mercatorY(south) - mercatorY(north))
+	if dx < 1e-12 {
+		dx = 1e-12
+	}
+	if dy < 1e-12 {
+		dy = 1e-12
+	}
+	// A zoom-0 world is 256 pixels wide.
+	zoomX := math.Log2(usableWidth / (256 * dx))
+	zoomY := math.Log2(usableHeight / (256 * dy))
+	zoom := math.Min(zoomX, zoomY)
+	if zoom < 0 {
+		return 0
+	}
+	return zoom
+}
+
+func mercatorY(lat float64) float64 {
+	radians := lat * math.Pi / 180
+	return (1 - math.Log(math.Tan(radians)+1/math.Cos(radians))/math.Pi) / 2
 }
 
 // TileX returns the slippy-map tile X coordinate for a longitude.

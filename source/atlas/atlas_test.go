@@ -35,6 +35,25 @@ func TestMakePlan(t *testing.T) {
 	if plan.EstimatedBytes != plan.TotalTiles*plan.AverageTile {
 		t.Fatalf("unexpected estimate: %+v", plan)
 	}
+	if plan.AverageTile != DefaultAverageTileBytes {
+		t.Fatalf("average tile = %d, want %d", plan.AverageTile, DefaultAverageTileBytes)
+	}
+}
+
+func TestCovers(t *testing.T) {
+	cached := &Atlas{BBox: geo.Bounds{
+		Min: geo.Point{Lat: 52.4, Lon: 13.3},
+		Max: geo.Point{Lat: 52.6, Lon: 13.5},
+	}}
+	if !Covers(cached, geo.Bounds{Min: geo.Point{Lat: 52.45, Lon: 13.35}, Max: geo.Point{Lat: 52.55, Lon: 13.45}}) {
+		t.Fatal("expected covered bounds")
+	}
+	if Covers(cached, geo.Bounds{Min: geo.Point{Lat: 52.7, Lon: 13.35}, Max: geo.Point{Lat: 52.8, Lon: 13.45}}) {
+		t.Fatal("expected uncovered bounds")
+	}
+	if Covers(nil, geo.Bounds{}) {
+		t.Fatal("nil atlas should not cover bounds")
+	}
 }
 
 func TestLoadMinimalHeader(t *testing.T) {

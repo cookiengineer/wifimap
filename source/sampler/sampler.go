@@ -12,6 +12,7 @@ import (
 
 	"wifimap/location"
 	"wifimap/model"
+	"wifimap/positioning"
 	"wifimap/scanner"
 	"wifimap/store"
 )
@@ -22,7 +23,13 @@ type Options struct {
 	Once                 bool
 	MaxConsecutiveErrors int
 	FixTimeout           time.Duration
+	Locators             []ScanLocator
 	Logger               *log.Logger
+}
+
+// ScanLocator estimates a receiver position from a complete Wi-Fi scan.
+type ScanLocator interface {
+	LocateScan(ctx context.Context, scan []model.Observation) (*positioning.Result, error)
 }
 
 // Stats summarises a sampler run.
@@ -100,6 +107,25 @@ func Run(ctx context.Context, backend scanner.Backend, loc location.Provider, wr
 				opts.Logger.Printf("GPS error: %v", fixErr)
 			}
 		}
+		if fix == nil {
+			for _, locator := range opts.Locators {
+				result, err := locator.LocateScan(ctx, observations)
+				if err != nil {
+					if !errors.Is(err, positioning.ErrNoMatch) && ctx.Err() == nil {
+						opts.Logger.Printf("Wi-Fi positioning (%T): %v", locator, err)
+					}
+					continue
+				}
+				value := result.Fix(scanEnded.UTC().Format(time.RFC3339Nano))
+				fix = &value
+				stats.Fixes++
+				opts.Logger.Printf("Wi-Fi positioning: %s, ±%.0f m, %d APs", result.Method, result.AccuracyM, result.Shared)
+				if err := writer.AppendGPS(value); err != nil {
+					return fmt.Errorf("append WPS fix: %w", err)
+				}
+				break
+			}
+		}
 
 		batch := model.ScanBatch{
 			V:          model.Version,
@@ -110,10 +136,11 @@ func Run(ctx context.Context, backend scanner.Backend, loc location.Provider, wr
 		}
 		if fix != nil {
 			summary := &model.FixSummary{
-				Lat:  fix.Lat,
-				Lon:  fix.Lon,
-				EPHM: fix.EPHM,
-				Mode: fix.Mode,
+				Lat:    fix.Lat,
+				Lon:    fix.Lon,
+				EPHM:   fix.EPHM,
+				Mode:   fix.Mode,
+				Source: fix.Source,
 			}
 			if fixTime, err := time.Parse(time.RFC3339Nano, fix.TS); err == nil {
 				age := scanEnded.Sub(fixTime).Milliseconds()
