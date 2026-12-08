@@ -118,7 +118,7 @@ func SessionFingerprints(sessionDir string) ([]Fingerprint, error) {
 			return nil
 		}
 		switch batch.Fix.Source {
-		case "gpsd", "geoclue", "mock":
+		case "gpsd", "geoclue", "mock", "android-gps":
 		default:
 			// Do not feed inferred positions back into the fingerprint DB.
 			return nil

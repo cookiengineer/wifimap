@@ -82,10 +82,25 @@ wifimapctl import android "2026-12-08 07-50-03.jsonl" \
 ```
 
 The importer creates a normal wifimap session directory with `gps.jsonl`,
-`scans.jsonl` (including `cells`), `session.json` and `wifi.json`. Cell
-observations are aggregated into `wifi.json` and drawn on the map; use the
-“Show GSM/LTE cells” switch in the Scan tab to toggle the cell layer. The CSV
-can also be imported directly:
+`scans.jsonl` (including `cells`), `session.json` and `wifi.json`, then appends
+eligible `android-gps` fixes to `fingerprints/own.jsonl`. Cell observations are
+aggregated into `wifi.json` and drawn on the map; use the “Show GSM/LTE cells”
+switch in the Scan tab to toggle the cell layer.
+
+The exported zip can be imported directly, either through the GTK **Import**
+button or headlessly:
+
+```sh
+wifimap-import archive \
+  --input "2026-12-08 11-10-10.zip" \
+  --data ~/.local/share/wifimap
+```
+
+When a zip contains both JSONL and CSV exports of the same session, the JSONL
+is imported and the matching CSV is skipped because the JSONL preserves the
+full GPS track and scan batches.
+
+The CSV can also be imported directly:
 
 ```sh
 wifimap-import csv \

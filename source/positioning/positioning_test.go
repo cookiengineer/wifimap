@@ -132,37 +132,41 @@ func TestWiGLEFixture(t *testing.T) {
 }
 
 func TestAddSessionFingerprints(t *testing.T) {
-	root := t.TempDir()
-	session := filepath.Join(root, "session")
-	if err := os.MkdirAll(session, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	rssi1, rssi2, rssi3 := -50, -60, -70
-	batch := model.ScanBatch{
-		V:      1,
-		TS:     "2020-01-01T10:00:00Z",
-		Origin: "mock",
-		Fix:    &model.FixSummary{Lat: 52.52, Lon: 13.40, Source: "gpsd"},
-		APs: []model.Observation{
-			{BSSID: "ee:00:00:00:00:01", RSSIDBM: &rssi1},
-			{BSSID: "ee:00:00:00:00:02", RSSIDBM: &rssi2},
-			{BSSID: "ee:00:00:00:00:03", RSSIDBM: &rssi3},
-		},
-	}
-	data, _ := json.Marshal(batch)
-	if err := os.WriteFile(filepath.Join(session, "scans.jsonl"), append(data, '\n'), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	count, err := AddSessionFingerprints(root, session)
-	if err != nil || count != 1 {
-		t.Fatalf("count=%d err=%v", count, err)
-	}
-	db, err := LoadDataDir(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(db.Fingerprints) != 1 || db.Fingerprints[0].Source != "own" {
-		t.Fatalf("unexpected DB: %+v", db.Fingerprints)
+	for _, source := range []string{"gpsd", "android-gps"} {
+		t.Run(source, func(t *testing.T) {
+			root := t.TempDir()
+			session := filepath.Join(root, "session")
+			if err := os.MkdirAll(session, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			rssi1, rssi2, rssi3 := -50, -60, -70
+			batch := model.ScanBatch{
+				V:      1,
+				TS:     "2020-01-01T10:00:00Z",
+				Origin: "mock",
+				Fix:    &model.FixSummary{Lat: 52.52, Lon: 13.40, Source: source},
+				APs: []model.Observation{
+					{BSSID: "ee:00:00:00:00:01", RSSIDBM: &rssi1},
+					{BSSID: "ee:00:00:00:00:02", RSSIDBM: &rssi2},
+					{BSSID: "ee:00:00:00:00:03", RSSIDBM: &rssi3},
+				},
+			}
+			data, _ := json.Marshal(batch)
+			if err := os.WriteFile(filepath.Join(session, "scans.jsonl"), append(data, '\n'), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			count, err := AddSessionFingerprints(root, session)
+			if err != nil || count != 1 {
+				t.Fatalf("count=%d err=%v", count, err)
+			}
+			db, err := LoadDataDir(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(db.Fingerprints) != 1 || db.Fingerprints[0].Source != "own" {
+				t.Fatalf("unexpected DB: %+v", db.Fingerprints)
+			}
+		})
 	}
 }
 

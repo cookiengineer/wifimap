@@ -7,6 +7,7 @@ extern int goBridgeBool3Uint(uintptr_t data, unsigned int a, unsigned int b, uns
 extern int goBridgeBool(uintptr_t data);
 extern void goBridgeDouble(uintptr_t data, double val);
 extern void goBridgeFileDialogPath(uintptr_t data, char *path, char *errorMsg);
+extern void goBridgeFileDialogPaths(uintptr_t data, char *paths, char *errorMsg);
 extern void goBridgeRelease(uintptr_t data);
 
 static void _bridge_signal_destroy(gpointer data, GClosure *closure) {
@@ -58,6 +59,31 @@ static void _bridge_file_dialog_callback(GObject *source, GAsyncResult *result, 
 	goBridgeFileDialogPath((uintptr_t)data, path, error ? error->message : NULL);
 	if (error) g_error_free(error);
 	if (path) g_free(path);
+}
+
+static void _bridge_file_dialog_multiple_callback(GObject *source, GAsyncResult *result, gpointer data) {
+	GError *error = NULL;
+	GListModel *files = gtk_file_dialog_open_multiple_finish(GTK_FILE_DIALOG(source), result, &error);
+	char *paths = NULL;
+	if (files) {
+		GString *buffer = g_string_new(NULL);
+		guint count = g_list_model_get_n_items(files);
+		for (guint index = 0; index < count; index++) {
+			GFile *file = g_list_model_get_item(files, index);
+			char *path = file ? g_file_get_path(file) : NULL;
+			if (path) {
+				if (buffer->len > 0) g_string_append_c(buffer, '\n');
+				g_string_append(buffer, path);
+				g_free(path);
+			}
+			if (file) g_object_unref(file);
+		}
+		paths = g_string_free(buffer, FALSE);
+		g_object_unref(files);
+	}
+	goBridgeFileDialogPaths((uintptr_t)data, paths, error ? error->message : NULL);
+	if (error) g_error_free(error);
+	if (paths) g_free(paths);
 }
 
 static void _bridge_folder_dialog_callback(GObject *source, GAsyncResult *result, gpointer data) {
@@ -346,6 +372,10 @@ void gtk4FileDialogOpen(void *dialog, void *parent, uintptr_t handle) {
 	gtk_file_dialog_open(GTK_FILE_DIALOG(dialog), GTK_WINDOW(parent), NULL,
 		_bridge_file_dialog_callback, (gpointer)(uintptr_t)handle);
 }
+void gtk4FileDialogOpenMultiple(void *dialog, void *parent, uintptr_t handle) {
+	gtk_file_dialog_open_multiple(GTK_FILE_DIALOG(dialog), GTK_WINDOW(parent), NULL,
+		_bridge_file_dialog_multiple_callback, (gpointer)(uintptr_t)handle);
+}
 void gtk4FileDialogSelectFolder(void *dialog, void *parent, uintptr_t handle) {
 	gtk_file_dialog_select_folder(GTK_FILE_DIALOG(dialog), GTK_WINDOW(parent), NULL,
 		_bridge_folder_dialog_callback, (gpointer)(uintptr_t)handle);
@@ -358,8 +388,25 @@ void *gtk4FileFilterNew(void) { return gtk_file_filter_new(); }
 void gtk4FileFilterAddMimeType(void *filter, const char *mime) {
 	gtk_file_filter_add_mime_type(GTK_FILE_FILTER(filter), mime);
 }
+void gtk4FileFilterAddPattern(void *filter, const char *pattern) {
+	gtk_file_filter_add_pattern(GTK_FILE_FILTER(filter), pattern);
+}
 void gtk4FileFilterSetName(void *filter, const char *name) {
 	gtk_file_filter_set_name(GTK_FILE_FILTER(filter), name);
+}
+
+void *gtk4ProgressBarNew(void) { return gtk_progress_bar_new(); }
+void gtk4ProgressBarSetFraction(void *bar, double fraction) {
+	gtk_progress_bar_set_fraction((GtkProgressBar*)bar, fraction);
+}
+void gtk4ProgressBarSetShowText(void *bar, int show) {
+	gtk_progress_bar_set_show_text((GtkProgressBar*)bar, show ? TRUE : FALSE);
+}
+void gtk4ProgressBarSetText(void *bar, const char *text) {
+	gtk_progress_bar_set_text((GtkProgressBar*)bar, text);
+}
+void gtk4ProgressBarPulse(void *bar) {
+	gtk_progress_bar_pulse((GtkProgressBar*)bar);
 }
 
 void *gtk4TextViewNew(void) {

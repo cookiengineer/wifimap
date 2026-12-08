@@ -168,17 +168,26 @@ extern void *gtk4StackSwitcherNew(void);
 extern void gtk4StackSwitcherSetStack(void *sw, void *stack);
 
 extern void goBridgeFileDialogPath(uintptr_t data, char *path, char *errorMsg);
+extern void goBridgeFileDialogPaths(uintptr_t data, char *paths, char *errorMsg);
 
 extern void *gtk4FileDialogNew(void);
 extern void gtk4FileDialogSetTitle(void *dialog, const char *title);
 extern void gtk4FileDialogSetAcceptLabel(void *dialog, const char *label);
 extern void gtk4FileDialogOpen(void *dialog, void *parent, uintptr_t handle);
+extern void gtk4FileDialogOpenMultiple(void *dialog, void *parent, uintptr_t handle);
 extern void gtk4FileDialogSelectFolder(void *dialog, void *parent, uintptr_t handle);
 extern void gtk4FileDialogSetDefaultFilter(void *dialog, void *filter);
 
 extern void *gtk4FileFilterNew(void);
 extern void gtk4FileFilterAddMimeType(void *filter, const char *mime);
+extern void gtk4FileFilterAddPattern(void *filter, const char *pattern);
 extern void gtk4FileFilterSetName(void *filter, const char *name);
+
+extern void *gtk4ProgressBarNew(void);
+extern void gtk4ProgressBarSetFraction(void *bar, double fraction);
+extern void gtk4ProgressBarSetShowText(void *bar, int show);
+extern void gtk4ProgressBarSetText(void *bar, const char *text);
+extern void gtk4ProgressBarPulse(void *bar);
 
 extern void *gtk4TextViewNew(void);
 extern void gtk4TextViewSetText(void *view, const char *text);
@@ -278,6 +287,25 @@ func goBridgeFileDialogPath(data C.uintptr_t, path *C.char, errMsg *C.char) {
 		em = C.GoString(errMsg)
 	}
 	h.Value().(func(string, string))(p, em)
+	h.Delete()
+}
+
+//export goBridgeFileDialogPaths
+func goBridgeFileDialogPaths(data C.uintptr_t, paths *C.char, errMsg *C.char) {
+	h := cgo.Handle(uintptr(data))
+	var list []string
+	if paths != nil {
+		for _, value := range strings.Split(C.GoString(paths), "\n") {
+			if value != "" {
+				list = append(list, value)
+			}
+		}
+	}
+	em := ""
+	if errMsg != nil {
+		em = C.GoString(errMsg)
+	}
+	h.Value().(func([]string, string))(list, em)
 	h.Delete()
 }
 
@@ -740,6 +768,20 @@ type LevelBar struct{ Widget }
 func LevelBarNew() *LevelBar            { return &LevelBar{Widget{ptr: C.gtk4LevelBarNew()}} }
 func (lb *LevelBar) SetValue(v float64) { C.gtk4LevelBarSetValue(lb.ptr, C.double(v)) }
 
+type ProgressBar struct{ Widget }
+
+func ProgressBarNew() *ProgressBar {
+	return &ProgressBar{Widget{ptr: C.gtk4ProgressBarNew()}}
+}
+func (pb *ProgressBar) SetFraction(v float64) { C.gtk4ProgressBarSetFraction(pb.ptr, C.double(v)) }
+func (pb *ProgressBar) SetShowText(v bool)    { C.gtk4ProgressBarSetShowText(pb.ptr, cbool(v)) }
+func (pb *ProgressBar) SetText(text string) {
+	ct := C.CString(text)
+	defer C.free(unsafe.Pointer(ct))
+	C.gtk4ProgressBarSetText(pb.ptr, ct)
+}
+func (pb *ProgressBar) Pulse() { C.gtk4ProgressBarPulse(pb.ptr) }
+
 type EventControllerKey struct{ Widget }
 
 func EventControllerKeyNew() *EventControllerKey {
@@ -896,6 +938,15 @@ func (fd *FileDialog) Open(parent *Window, callback func(path string, err string
 	}
 	C.gtk4FileDialogOpen(fd.ptr, parentPtr, C.uintptr_t(uintptr(h)))
 }
+func (fd *FileDialog) OpenMultiple(parent *Window, callback func(paths []string, err string)) {
+	wrapped := func(paths []string, e string) { callback(paths, e) }
+	h := cgo.NewHandle(wrapped)
+	var parentPtr unsafe.Pointer
+	if parent != nil {
+		parentPtr = parent.ptr
+	}
+	C.gtk4FileDialogOpenMultiple(fd.ptr, parentPtr, C.uintptr_t(uintptr(h)))
+}
 func (fd *FileDialog) SelectFolder(parent *Window, callback func(path string, err string)) {
 	wrapped := func(p string, e string) { callback(p, e) }
 	h := cgo.NewHandle(wrapped)
@@ -916,6 +967,11 @@ func (f *FileFilter) AddMimeType(mime string) {
 	cm := C.CString(mime)
 	defer C.free(unsafe.Pointer(cm))
 	C.gtk4FileFilterAddMimeType(f.ptr, cm)
+}
+func (f *FileFilter) AddPattern(pattern string) {
+	cp := C.CString(pattern)
+	defer C.free(unsafe.Pointer(cp))
+	C.gtk4FileFilterAddPattern(f.ptr, cp)
 }
 func (f *FileFilter) SetName(name string) {
 	cn := C.CString(name)

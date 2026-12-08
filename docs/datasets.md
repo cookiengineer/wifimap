@@ -10,15 +10,33 @@ where it is stored, and which commands perform each step.
 | City search index | GeoNames `cities5000` | `make generate-cities` | Embedded `source/assets/cities-europe.json` |
 | Basemap tiles | Protomaps PMTiles | GUI city download or `wifimapctl atlas fetch` | `~/.cache/wifimap/atlases/*.pmtiles` |
 | WiGLE API pull | WiGLE API | `wifimapctl wigle pull` | raw dataset JSON |
-| WiGLE CSV | WiGLE export | `wifimap-import csv` / `wifimapctl import wigle` | session JSONL + `wifi.json` |
+| WiGLE CSV | WiGLE/Android export | GUI Import, `wifimap-import csv` / `wifimapctl import wigle` | session JSONL + `wifi.json` |
+| Android JSONL | Wi-Fi Map Android app | GUI Import, `wifimap-import android` / `wifimapctl import android` | session JSONL + `wifi.json` |
+| Scan archive | Android app export zip | GUI Import, `wifimap-import archive` | session JSONL + `wifi.json` |
 | WiGLE KML | WiGLE uploads | `wifimap-import kml` | sessions or committed fixtures |
 | WiGLE API JSON | sanitized/raw dataset | `wifimap-import apijson` | `apdb/` + `fingerprints/` |
 | Own scans | `iw`, `nmcli`, Kismet | GUI or `wifimapctl scan` | session JSONL |
-| Own fingerprints | GPS-tagged scans | automatic after scan | `fingerprints/own.jsonl` |
+| Own fingerprints | GPS-tagged scans | automatic after scan/import | `fingerprints/own.jsonl` |
 | beaconDB / WiGLE lookup | Online service | `--beacondb-url` / `--wigle-live` | transient lookup result |
 
 The data root defaults to `~/.local/share/wifimap` and the cache root to
 `~/.cache/wifimap`. Both are overridable with `--data` and `--cache`.
+
+## Graphical import
+
+The GTK header bar has an **Import** button to the left of **Scan Wi-Fi**. It
+opens a dialog that accepts multiple `.zip`, `.jsonl`, and `.csv` files in one
+selection. After selecting files, press **Start**; the dialog shows a progress
+bar and a status line per file, including imported Wi-Fi/cell/GPS counts and
+errors. On success, **Start** changes to **Close**.
+
+Zip archives exported by the Android app contain both formats. The importer
+prefers the `.jsonl` because it preserves the full GPS track and multi-AP scan
+batches, and skips the matching `.csv` to avoid a duplicate session. A zip with
+only CSV data is imported as CSV.
+
+CSV imports include Wi-Fi and cell types by default:
+`WIFI,GSM,WCDMA,LTE,CDMA,NR`.
 
 ## City search index
 
@@ -202,8 +220,18 @@ Or through the control CLI:
 ./build/wifimapctl import wigle WigleWifi.csv --data ~/.local/share/wifimap
 ```
 
-Useful options: `--types WIFI`, `--since 2026-01-01`, `--dry-run`, `--name`.
-CSV imports create a normal scan session with WiGLE provenance metadata.
+Useful options: `--types WIFI,GSM,WCDMA,LTE,CDMA,NR`, `--since 2026-01-01`,
+`--dry-run`, `--name`. CSV imports create a normal scan session with WiGLE
+provenance metadata, aggregate it into `wifi.json`, and append eligible own
+fingerprints.
+
+Direct zip import:
+
+```bash
+./build/wifimap-import archive \
+  --input "2026-12-08 11-10-10.zip" \
+  --data ~/.local/share/wifimap
+```
 
 ### KML import
 

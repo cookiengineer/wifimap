@@ -29,6 +29,7 @@ import (
 	"wifimap/cache"
 	appconfig "wifimap/config"
 	"wifimap/geo"
+	"wifimap/importer"
 	"wifimap/kismetlaunch"
 	"wifimap/location"
 	"wifimap/model"
@@ -298,9 +299,13 @@ func (a *appState) buildWindow() {
 
 	a.scanButton = gtk4.ButtonNewWithLabel("Scan Wi-Fi")
 	a.scanButton.OnClicked(a.toggleScan)
-	header.PackEnd(&a.scanButton.Widget)
+	importButton := gtk4.ButtonNewWithLabel("Import")
+	importButton.SetTooltip("Import Android JSONL, WiGLE CSV, or zip archives")
+	importButton.OnClicked(a.showImportScans)
 	settingsButton := gtk4.ButtonNewWithLabel("Settings")
 	settingsButton.OnClicked(a.showSettings)
+	header.PackEnd(&importButton.Widget)
+	header.PackEnd(&a.scanButton.Widget)
 	header.PackEnd(&settingsButton.Widget)
 
 	content := gtk4.PanedNew(gtk4.OrientationHorizontal)
@@ -975,6 +980,341 @@ func (a *appState) importAtlas() {
 		a.refreshPointsCache()
 		a.setStatus("imported " + filepath.Base(path))
 	})
+}
+
+type importFileRow struct {
+	path   string
+	status *gtk4.Label
+	done   bool
+	failed bool
+}
+
+type importDialog struct {
+	app          *appState
+	window       *gtk4.Window
+	list         *gtk4.ListBox
+	rows         []*importFileRow
+	selectButton *gtk4.Button
+	startButton  *gtk4.Button
+	cancelButton *gtk4.Button
+	progress     *gtk4.ProgressBar
+	summary      *gtk4.Label
+	running      bool
+	done         bool
+	cancel       context.CancelFunc
+	lastSession  string
+}
+
+func (a *appState) showImportScans() {
+	dialog := &importDialog{app: a, window: gtk4.WindowNew()}
+	dialog.build()
+	dialog.window.Present()
+}
+
+func (d *importDialog) build() {
+	d.window.SetTitle("Import scan data")
+	d.window.SetModal(true)
+	d.window.SetTransientFor(d.app.window)
+	d.window.SetDefaultSize(700, 640)
+	d.window.OnCloseRequest(func() bool {
+		if d.running {
+			d.cancelImport()
+			return true
+		}
+		return false
+	})
+
+	root := gtk4.BoxNew(gtk4.OrientationVertical, 12)
+	root.SetMarginStart(16)
+	root.SetMarginEnd(16)
+	root.SetMarginTop(16)
+	root.SetMarginBottom(16)
+
+	title := gtk4.LabelNew("Import scan data")
+	title.SetXAlign(0)
+	title.AddCSSClass("title")
+	root.Append(&title.Widget)
+
+	description := gtk4.LabelNew("Select .zip archives, Android .jsonl sessions, or WiGLE .csv exports. You can add multiple files in one selection.")
+	description.SetXAlign(0)
+	description.SetWrap(true)
+	description.AddCSSClass("dim-label")
+	root.Append(&description.Widget)
+
+	selectRow := gtk4.BoxNew(gtk4.OrientationHorizontal, 8)
+	d.selectButton = gtk4.ButtonNewWithLabel("Select files…")
+	d.selectButton.OnClicked(d.selectFiles)
+	selectRow.Append(&d.selectButton.Widget)
+	root.Append(&selectRow.Widget)
+
+	scrolled := gtk4.ScrolledWindowNew()
+	scrolled.SetSizeRequest(-1, 220)
+	scrolled.SetPolicy(gtk4.PolicyNever, gtk4.PolicyAutomatic)
+	d.list = gtk4.ListBoxNew()
+	d.list.SetSelectionMode(gtk4.SelectionNone)
+	scrolled.SetChild(&d.list.Widget)
+	root.Append(&scrolled.Widget)
+
+	d.progress = gtk4.ProgressBarNew()
+	d.progress.SetShowText(true)
+	d.progress.SetText("")
+	d.progress.SetFraction(0)
+	d.progress.Hide()
+	root.Append(&d.progress.Widget)
+
+	d.summary = gtk4.LabelNew("No files selected.")
+	d.summary.SetXAlign(0)
+	d.summary.SetWrap(true)
+	d.summary.AddCSSClass("dim-label")
+	root.Append(&d.summary.Widget)
+
+	actions := gtk4.BoxNew(gtk4.OrientationHorizontal, 8)
+	actions.SetHAlign(gtk4.AlignEnd)
+	d.cancelButton = gtk4.ButtonNewWithLabel("Cancel")
+	d.cancelButton.OnClicked(d.cancelImport)
+	actions.Append(&d.cancelButton.Widget)
+	d.startButton = gtk4.ButtonNewWithLabel("Start")
+	d.startButton.SetSensitive(false)
+	d.startButton.OnClicked(d.start)
+	actions.Append(&d.startButton.Widget)
+	root.Append(&actions.Widget)
+
+	d.window.SetChild(&root.Widget)
+}
+
+func (d *importDialog) selectFiles() {
+	dialog := gtk4.FileDialogNew()
+	dialog.SetTitle("Select scan exports")
+	dialog.SetAcceptLabel("Add files")
+	filter := gtk4.FileFilterNew()
+	filter.SetName("Scan exports (*.zip, *.jsonl, *.csv)")
+	for _, pattern := range []string{"*.zip", "*.ZIP", "*.jsonl", "*.JSONL", "*.csv", "*.CSV"} {
+		filter.AddPattern(pattern)
+	}
+	for _, mime := range []string{"application/zip", "application/json", "text/csv", "text/plain"} {
+		filter.AddMimeType(mime)
+	}
+	dialog.SetDefaultFilter(filter)
+	dialog.OpenMultiple(d.window, func(paths []string, errMessage string) {
+		if errMessage != "" {
+			d.summary.SetText("select files: " + errMessage)
+			return
+		}
+		d.addFiles(paths)
+	})
+}
+
+func (d *importDialog) addFiles(paths []string) {
+	added := 0
+	for _, path := range paths {
+		clean, err := filepath.Abs(path)
+		if err != nil {
+			clean = path
+		}
+		duplicate := false
+		for _, row := range d.rows {
+			if filepath.Clean(row.path) == filepath.Clean(clean) {
+				duplicate = true
+				break
+			}
+		}
+		if duplicate {
+			continue
+		}
+		name := gtk4.LabelNew(filepath.Base(clean))
+		name.SetXAlign(0)
+		name.SetHExpand(true)
+		name.SetWrap(true)
+		status := gtk4.LabelNew("queued")
+		status.SetXAlign(1)
+		status.SetWrap(true)
+		status.SetMaxWidthChars(34)
+		status.AddCSSClass("dim-label")
+
+		rowBox := gtk4.BoxNew(gtk4.OrientationHorizontal, 8)
+		rowBox.Append(&name.Widget)
+		rowBox.Append(&status.Widget)
+		row := gtk4.ListBoxRowNew()
+		row.SetChild(&rowBox.Widget)
+		d.list.Append(row)
+		d.rows = append(d.rows, &importFileRow{path: clean, status: status})
+		added++
+	}
+	if added > 0 {
+		d.done = false
+		d.startButton.SetLabel("Start")
+		d.startButton.SetSensitive(true)
+		d.summary.SetText(fmt.Sprintf("%d file(s) selected.", len(d.rows)))
+	}
+}
+
+func (d *importDialog) start() {
+	if d.done {
+		d.window.Close()
+		return
+	}
+	if d.running {
+		return
+	}
+	var pending []*importFileRow
+	for _, row := range d.rows {
+		if !row.done {
+			pending = append(pending, row)
+		}
+	}
+	if len(pending) == 0 {
+		d.done = true
+		d.startButton.SetLabel("Close")
+		return
+	}
+	d.running = true
+	d.startButton.SetSensitive(false)
+	d.selectButton.SetSensitive(false)
+	d.cancelButton.SetSensitive(true)
+	d.progress.Show()
+	d.progress.SetFraction(0)
+	d.progress.SetText(fmt.Sprintf("0 / %d files", len(pending)))
+	d.summary.SetText("Importing...")
+	ctx, cancel := context.WithCancel(context.Background())
+	d.cancel = cancel
+	total := len(pending)
+
+	go func() {
+		failures := 0
+		for index, row := range pending {
+			if ctx.Err() != nil {
+				break
+			}
+			path := row.path
+			gtk4.IdleAdd(func() { row.status.SetText("importing…") })
+			results, err := importer.Import(ctx, path, importer.Options{DataRoot: d.app.dataRoot})
+			success := err == nil
+			status := ""
+			sessionID := ""
+			if err != nil {
+				failures++
+				status = "error: " + err.Error()
+			} else {
+				imported := 0
+				skipped := 0
+				var parts []string
+				lastErr := ""
+				for _, result := range results {
+					if result.SessionID != "" {
+						sessionID = result.SessionID
+					}
+					if result.SkippedReason != "" {
+						skipped++
+						entry := result.Entry
+						if entry == "" {
+							entry = filepath.Base(result.File)
+						}
+						parts = append(parts, "skipped "+filepath.Base(entry)+" ("+result.SkippedReason+")")
+						continue
+					}
+					if result.Error != "" {
+						lastErr = result.Error
+						continue
+					}
+					imported++
+					parts = append(parts, fmt.Sprintf("%d wifi, %d cells, %d gps", result.WiFiObservations, result.CellObservations, result.GPSRecords))
+				}
+				switch {
+				case lastErr != "":
+					failures++
+					success = false
+					status = "error: " + lastErr
+				case imported == 0:
+					failures++
+					success = false
+					status = "no supported entries imported"
+				default:
+					status = "imported: " + strings.Join(parts, " · ")
+				}
+			}
+			current := index + 1
+			gtk4.IdleAdd(func() {
+				if success {
+					row.done = true
+				} else {
+					row.failed = true
+				}
+				row.status.SetText(status)
+				d.progress.SetFraction(float64(current) / float64(total))
+				d.progress.SetText(fmt.Sprintf("%d / %d files", current, total))
+				if sessionID != "" {
+					d.lastSession = sessionID
+				}
+			})
+		}
+		canceled := ctx.Err() != nil
+		gtk4.IdleAdd(func() { d.finish(failures, canceled) })
+	}()
+}
+
+func (d *importDialog) cancelImport() {
+	if d.running {
+		if d.cancel != nil {
+			d.cancel()
+		}
+		d.cancelButton.SetSensitive(false)
+		d.summary.SetText("Canceling...")
+		return
+	}
+	d.window.Close()
+}
+
+func (d *importDialog) finish(failures int, canceled bool) {
+	d.running = false
+	d.cancel = nil
+	d.cancelButton.SetSensitive(true)
+	d.startButton.SetSensitive(true)
+	d.selectButton.SetSensitive(true)
+	if canceled {
+		d.startButton.SetLabel("Start")
+		d.progress.SetText("canceled")
+		d.summary.SetText("Import canceled.")
+		for _, row := range d.rows {
+			if !row.done && !row.failed {
+				row.status.SetText("canceled")
+			}
+		}
+		d.app.afterImport(d.lastSession)
+		return
+	}
+	if failures == 0 {
+		d.done = true
+		d.startButton.SetLabel("Close")
+		d.cancelButton.Hide()
+		d.selectButton.SetSensitive(false)
+		d.progress.SetFraction(1)
+		d.progress.SetText(fmt.Sprintf("%d / %d files", len(d.rows), len(d.rows)))
+		d.summary.SetText("All selected files imported.")
+		d.app.afterImport(d.lastSession)
+		return
+	}
+	d.startButton.SetLabel("Retry failed")
+	d.summary.SetText(fmt.Sprintf("%d file(s) failed. Check the list and retry.", failures))
+	d.app.afterImport(d.lastSession)
+}
+
+func (a *appState) afterImport(sessionID string) {
+	a.refreshSessions()
+	if sessionID != "" {
+		for index, session := range a.sessions {
+			if session.ID == sessionID {
+				a.sessionCombo.SetActive(index)
+				a.loadSession(sessionID, true)
+				break
+			}
+		}
+	}
+	if a.activeAtlas != "" {
+		a.refreshPointsCache()
+	}
+	if sessionID != "" {
+		a.setStatus("imported session " + sessionID)
+	}
 }
 
 func (a *appState) refreshAtlases(selectPath string) {

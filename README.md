@@ -17,6 +17,8 @@ access. Online lookups are optional and disabled by default.
 
 - Allows download of selected cities and their atlases/maps inside a selectable radius.
 - Reuses already-downloaded atlases and allows import of local `.pmtiles` files.
+- Imports Android JSONL, WiGLE CSV, and Android export zips from the GTK header
+  **Import** dialog, with batch selection, progress, and per-file status.
 - Serves a loopback server that renders the tiles, w/o any internet provider.
 - Allows to search for European cities, and allows the download of `.pmtiles` files.
 - Supports multiple Wi-Fi scanners like `iw` (requires root), NetworkManager's `nmcli`
@@ -101,6 +103,8 @@ make build wifimap;
 2. Open **Settings** and choose a Wi-Fi scanner and GPS source.
 3. Select the atlas and start a scan. Recorded sessions appear in the **Scan**
    tab, with access points drawn over the map.
+4. Use the header **Import** button to batch-import Android `.zip`, `.jsonl`,
+   or WiGLE `.csv` exports. The dialog shows progress and per-file status.
 
 Headless example:
 

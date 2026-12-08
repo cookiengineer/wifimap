@@ -26,8 +26,9 @@ explicitly enabled.
 | --- | --- |
 | `source/cmds/wifimap` | GTK4/libshumate desktop application |
 | `source/cmds/wifimapctl` | Headless scan, diagnostics, atlas, WiGLE, cache, and session CLI |
-| `source/cmds/wifimap-import` | WiGLE KML/CSV/API-JSON and session importer |
+| `source/cmds/wifimap-import` | WiGLE KML/CSV/API-JSON, Android JSONL, and archive importer |
 | `source/cmds/wifimap-mapspike` | Minimal libshumate renderer used during development |
+| `source/importer` | Shared CSV/JSONL/zip import pipeline with aggregation and fingerprints |
 | `source/scanner` | Scanner backend factory and interface detection |
 | `source/scanner/iw` | Active scans through `iw dev <iface> scan` (root, dBm) |
 | `source/scanner/nmcli` | NetworkManager scans through `nmcli` (percentage signal) |
@@ -83,9 +84,9 @@ After a session is closed:
 1. `aggregate.WriteSession` derives a weighted position and accuracy for each
    BSSID and writes `wifi.json`.
 2. `positioning.AddSessionFingerprints` appends GPS-tagged scan batches to
-   `fingerprints/own.jsonl`. Only fixes whose source is `gpsd`, `geoclue`, or
-   `mock` are eligible; inferred positions are deliberately not fed back into
-   the fingerprint database.
+   `fingerprints/own.jsonl`. Only direct fixes whose source is `gpsd`,
+   `geoclue`, `mock`, or `android-gps` are eligible; inferred positions are
+   deliberately not fed back into the fingerprint database.
 3. If an atlas was active, `cache.WriteAreaPoints` rebuilds the points file for
    that atlas area.
 
@@ -126,9 +127,16 @@ AP source ranking prefers local and newer data: `own` > `wigle-kml` >
 The import tools use the same database:
 
 - `wifimapctl wigle seed` merges sanitized fixtures or raw API datasets.
-- `wifimap-import csv|kml|apijson|session` writes sessions or merges data.
+- `wifimap-import csv|android|archive` writes sessions, aggregates their
+  Wi-Fi and cell observations into `wifi.json`, and appends eligible own
+  fingerprints.
+- `wifimap-import kml|apijson|session` writes sessions or merges data.
 - `cache points` materialises map points from the database and session
   aggregates.
+
+The GTK import dialog uses the same `source/importer` package directly. It
+accepts multiple zip/JSONL/CSV files in one run and displays per-file progress
+and errors.
 
 ## Atlas and map pipeline
 

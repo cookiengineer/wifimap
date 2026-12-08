@@ -96,6 +96,8 @@ details.
 | `scan` | Scan with a chosen backend and GPS source, write a session |
 | `doctor` | Report commands, interfaces, NetworkManager, rfkill, routes, data access |
 | `import wigle` | Import a WiGLE CSV export as a session |
+| `import android` | Import an Android JSONL session |
+| `import archive` | Import a zip, JSONL, or CSV file with auto-detection |
 | `sessions list` | List recorded sessions |
 | `aggregate` | Rebuild `wifi.json` for a session |
 | `atlas info` | Read PMTiles metadata |
@@ -120,9 +122,15 @@ Format-specific importer/converter:
 ```bash
 wifimap-import kml --input DIR [--output DIR] [--data DIR]
 wifimap-import csv --input FILE|DIR [--data DIR]
+wifimap-import android --input FILE|DIR [--data DIR]
+wifimap-import archive --input FILE.zip|FILE|DIR [--data DIR]
 wifimap-import apijson --input FILE [--data DIR]
 wifimap-import session --input SESSION_DIR [--data DIR]
 ```
+
+`archive` auto-detects zip, Android JSONL, and WiGLE CSV inputs. CSV imports
+include cell radio types by default. Both CSV and JSONL session imports are
+aggregated into `wifi.json` and contribute eligible own fingerprints.
 
 KML-specific options include `--area-map`, `--sanitize`, `--include-outliers`,
 `--min-files`, `--min-observations`, and `--min-match-aps`.
