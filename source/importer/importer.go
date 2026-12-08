@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -194,7 +195,7 @@ func importAndroid(ctx context.Context, path, entry string, opts Options) Result
 	writer, err := store.New(opts.DataRoot).NewSession(store.NewSessionOptions{
 		Name:   sessionName,
 		Source: model.OriginAndroid,
-		Device: map[string]string{"source": "android-jsonl"},
+		Device: deviceInfo("android-jsonl"),
 	})
 	if err != nil {
 		result.Error = "create session: " + err.Error()
@@ -282,7 +283,7 @@ func importCSV(ctx context.Context, path, entry string, opts Options) Result {
 	writer, err := store.New(opts.DataRoot).NewSession(store.NewSessionOptions{
 		Name:   sessionName,
 		Source: model.OriginWigle,
-		Device: map[string]string{"source": "wigle-csv"},
+		Device: deviceInfo("wigle-csv"),
 		Wigle:  &model.WigleProvenance{File: sourceName},
 	})
 	if err != nil {
@@ -405,5 +406,14 @@ func isCellType(value string) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+func deviceInfo(source string) map[string]string {
+	hostname, _ := os.Hostname()
+	return map[string]string{
+		"source":   source,
+		"hostname": hostname,
+		"os":       runtime.GOOS,
 	}
 }

@@ -1446,11 +1446,3 @@ func indent(value string) string {
 	}
 	return strings.Join(lines, "\n")
 }
-
-func hostname() string {
-	name, err := os.Hostname()
-	if err != nil {
-		return ""
-	}
-	return name
-}
