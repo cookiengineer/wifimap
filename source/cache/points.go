@@ -31,6 +31,18 @@ type Point struct {
 	LastSeen     string  `json:"last_seen,omitempty"`
 	Observations int     `json:"observations,omitempty"`
 	QoS          int     `json:"qos,omitempty"`
+	Kind         string  `json:"kind,omitempty"`
+	CellType     string  `json:"cell_type,omitempty"`
+	NetworkName  string  `json:"network_name,omitempty"`
+	MCC          string  `json:"mcc,omitempty"`
+	MNC          string  `json:"mnc,omitempty"`
+	LAC          int64   `json:"lac,omitempty"`
+	CID          int64   `json:"cid,omitempty"`
+	TAC          int64   `json:"tac,omitempty"`
+	PCI          int     `json:"pci,omitempty"`
+	ARFCN        int     `json:"arfcn,omitempty"`
+	Registered   bool    `json:"registered,omitempty"`
+	Serving      bool    `json:"serving,omitempty"`
 }
 
 // Document is a single-file JSON points export.
@@ -169,8 +181,54 @@ func BuildPoints(dataRoot string, bounds geo.Bounds) ([]Point, error) {
 				Source:       "own",
 				LastSeen:     ap.LastSeen,
 				Observations: int(ap.Observations),
+				Kind:         "wifi",
 			})
 			covered[bssid] = true
+		}
+		for _, cell := range result.Cells {
+			if cell.CellKey == "" {
+				continue
+			}
+			key := "cell:" + strings.ToLower(cell.CellKey)
+			if covered[key] {
+				continue
+			}
+			lat, lon, accuracy := 0.0, 0.0, 0.0
+			if cell.Estimate != nil {
+				lat, lon, accuracy = cell.Estimate.Lat, cell.Estimate.Lon, cell.Estimate.RadiusM
+			} else if cell.Best != nil {
+				lat, lon, accuracy = cell.Best.Lat, cell.Best.Lon, 30
+			} else {
+				continue
+			}
+			if !validPoint(lat, lon) || !bounds.Contains(geo.Point{Lat: lat, Lon: lon}) {
+				continue
+			}
+			signal := 0.0
+			if cell.Best != nil {
+				signal = float64(cell.Best.RSSIDBM)
+			}
+			groups[key] = append(groups[key], pointCandidate{
+				SSID:         firstNonEmpty(cell.NetworkName, cell.Type),
+				Lat:          lat,
+				Lon:          lon,
+				AccuracyM:    accuracy,
+				SignalDBM:    signal,
+				Source:       "own",
+				LastSeen:     cell.LastSeen,
+				Observations: int(cell.Observations),
+				Kind:         "cell",
+				CellType:     cell.Type,
+				NetworkName:  cell.NetworkName,
+				MCC:          cell.MCC,
+				MNC:          cell.MNC,
+				LAC:          cell.LAC,
+				CID:          cell.CID,
+				TAC:          cell.TAC,
+				PCI:          cell.PCI,
+				ARFCN:        cell.ARFCN,
+			})
+			covered[key] = true
 		}
 	}
 
@@ -194,6 +252,18 @@ type pointCandidate struct {
 	LastSeen     string
 	Observations int
 	QoS          int
+	Kind         string
+	CellType     string
+	NetworkName  string
+	MCC          string
+	MNC          string
+	LAC          int64
+	CID          int64
+	TAC          int64
+	PCI          int
+	ARFCN        int
+	Registered   bool
+	Serving      bool
 }
 
 func mergeCandidates(bssid string, candidates []pointCandidate) (Point, bool) {
@@ -265,7 +335,7 @@ func mergeCandidates(bssid string, candidates []pointCandidate) (Point, bool) {
 	if observations <= 0 {
 		observations = len(kept)
 	}
-	return Point{
+	point := Point{
 		BSSID:        bssid,
 		SSID:         ssid,
 		Lat:          lat,
@@ -276,7 +346,50 @@ func mergeCandidates(bssid string, candidates []pointCandidate) (Point, bool) {
 		LastSeen:     lastSeen,
 		Observations: observations,
 		QoS:          len(kept),
-	}, true
+		Kind:         "wifi",
+	}
+	for _, candidate := range kept {
+		if candidate.Kind != "" {
+			point.Kind = candidate.Kind
+		}
+		if candidate.CellType != "" {
+			point.CellType = candidate.CellType
+		}
+		if candidate.NetworkName != "" {
+			point.NetworkName = candidate.NetworkName
+		}
+		if candidate.MCC != "" {
+			point.MCC = candidate.MCC
+		}
+		if candidate.MNC != "" {
+			point.MNC = candidate.MNC
+		}
+		if candidate.LAC != 0 {
+			point.LAC = candidate.LAC
+		}
+		if candidate.CID != 0 {
+			point.CID = candidate.CID
+		}
+		if candidate.TAC != 0 {
+			point.TAC = candidate.TAC
+		}
+		if candidate.PCI != 0 {
+			point.PCI = candidate.PCI
+		}
+		if candidate.ARFCN != 0 {
+			point.ARFCN = candidate.ARFCN
+		}
+		if candidate.Registered {
+			point.Registered = true
+		}
+		if candidate.Serving {
+			point.Serving = true
+		}
+	}
+	if point.Kind == "cell" {
+		point.BSSID = strings.TrimPrefix(bssid, "cell:")
+	}
+	return point, true
 }
 
 func dedupeCandidates(candidates []pointCandidate) []pointCandidate {
@@ -382,6 +495,7 @@ func MergeSessionPoints(points []Point, aps []aggregate.APSummary) []Point {
 			existing.SignalDBM = signal
 		}
 		existing.Source = "own"
+		existing.Kind = "wifi"
 		existing.LastSeen = firstNonEmpty(ap.LastSeen, existing.LastSeen)
 		merged[bssid] = existing
 	}

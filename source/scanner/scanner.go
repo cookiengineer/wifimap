@@ -25,6 +25,12 @@ type Backend interface {
 	Close() error
 }
 
+// FullBackend is implemented by backends that can return Wi-Fi and cellular
+// observations from the same scan cycle.
+type FullBackend interface {
+	ScanAll(ctx context.Context) (model.ScanResult, error)
+}
+
 // Options configures a backend.
 type Options struct {
 	Interface string

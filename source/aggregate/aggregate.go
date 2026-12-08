@@ -44,16 +44,49 @@ type APSummary struct {
 	Best         *Best     `json:"best,omitempty"`
 }
 
+// CellSummary is the derived record for one cell key.
+type CellSummary struct {
+	CellKey      string    `json:"cell_key"`
+	Type         string    `json:"type"`
+	NetworkName  string    `json:"network_name,omitempty"`
+	MCC          string    `json:"mcc,omitempty"`
+	MNC          string    `json:"mnc,omitempty"`
+	LAC          int64     `json:"lac,omitempty"`
+	CID          int64     `json:"cid,omitempty"`
+	TAC          int64     `json:"tac,omitempty"`
+	PCI          int       `json:"pci,omitempty"`
+	ARFCN        int       `json:"arfcn,omitempty"`
+	Observations int64     `json:"observations"`
+	FirstSeen    string    `json:"first_seen,omitempty"`
+	LastSeen     string    `json:"last_seen,omitempty"`
+	Estimate     *Estimate `json:"estimate,omitempty"`
+	Best         *Best     `json:"best,omitempty"`
+}
+
 // Result is the content of wifi.json.
 type Result struct {
-	V           int         `json:"v"`
-	Session     string      `json:"session,omitempty"`
-	GeneratedAt string      `json:"generated_at"`
-	APs         []APSummary `json:"aps"`
+	V           int           `json:"v"`
+	Session     string        `json:"session,omitempty"`
+	GeneratedAt string        `json:"generated_at"`
+	APs         []APSummary   `json:"aps"`
+	Cells       []CellSummary `json:"cells,omitempty"`
 }
 
 type apState struct {
 	summary APSummary
+
+	observations int64
+	positioned   int64
+	sumW         float64
+	sumLatW      float64
+	sumLonW      float64
+	sumLat2W     float64
+	sumLon2W     float64
+	sumEPH       float64
+}
+
+type cellState struct {
+	summary CellSummary
 
 	observations int64
 	positioned   int64
@@ -76,6 +109,7 @@ func AggregateSession(sessionDir string) (*Result, error) {
 	defer file.Close()
 
 	states := map[string]*apState{}
+	cellStates := map[string]*cellState{}
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 64*1024), 8*1024*1024)
 	line := 0
@@ -150,6 +184,74 @@ func AggregateSession(sessionDir string) (*Result, error) {
 				state.summary.Best = &Best{RSSIDBM: *obs.RSSIDBM, Lat: lat, Lon: lon}
 			}
 		}
+		for _, obs := range batch.Cells {
+			if obs.CellKey == "" {
+				continue
+			}
+			state := cellStates[obs.CellKey]
+			if state == nil {
+				state = &cellState{
+					summary: CellSummary{
+						CellKey:     obs.CellKey,
+						Type:        obs.Type,
+						NetworkName: obs.NetworkName,
+						MCC:         obs.MCC,
+						MNC:         obs.MNC,
+						LAC:         obs.LAC,
+						CID:         obs.CID,
+						TAC:         obs.TAC,
+						PCI:         obs.PCI,
+						ARFCN:       obs.ARFCN,
+					},
+				}
+				cellStates[obs.CellKey] = state
+			}
+			if state.summary.NetworkName == "" && obs.NetworkName != "" {
+				state.summary.NetworkName = obs.NetworkName
+			}
+			state.observations++
+			if batch.TS != "" {
+				if state.summary.FirstSeen == "" || batch.TS < state.summary.FirstSeen {
+					state.summary.FirstSeen = batch.TS
+				}
+				if state.summary.LastSeen == "" || batch.TS > state.summary.LastSeen {
+					state.summary.LastSeen = batch.TS
+				}
+			}
+			if batch.Fix == nil || obs.SignalDBM == nil {
+				continue
+			}
+			lat := batch.Fix.Lat
+			lon := batch.Fix.Lon
+			if lat < -90 || lat > 90 || lon < -180 || lon > 180 {
+				continue
+			}
+			eph := 20.0
+			if batch.Fix.EPHM != nil && *batch.Fix.EPHM > 0 {
+				eph = *batch.Fix.EPHM
+			}
+			signal := *obs.SignalDBM
+			if signal >= 0 {
+				continue
+			}
+			weight := math.Pow(10, float64(signal)/10)
+			if weight <= 0 || math.IsNaN(weight) || math.IsInf(weight, 0) {
+				continue
+			}
+			weight *= 1 / (eph*eph + 25)
+
+			state.positioned++
+			state.sumW += weight
+			state.sumLatW += weight * lat
+			state.sumLonW += weight * lon
+			state.sumLat2W += weight * lat * lat
+			state.sumLon2W += weight * lon * lon
+			state.sumEPH += eph
+
+			if state.summary.Best == nil || signal > state.summary.Best.RSSIDBM {
+				state.summary.Best = &Best{RSSIDBM: signal, Lat: lat, Lon: lon}
+			}
+		}
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, err
@@ -184,6 +286,30 @@ func AggregateSession(sessionDir string) (*Result, error) {
 		result.APs = append(result.APs, state.summary)
 	}
 	sort.Slice(result.APs, func(i, j int) bool { return result.APs[i].BSSID < result.APs[j].BSSID })
+	for _, state := range cellStates {
+		state.summary.Observations = state.observations
+		if state.sumW > 0 {
+			meanLat := state.sumLatW / state.sumW
+			meanLon := state.sumLonW / state.sumW
+			varLat := math.Max(0, state.sumLat2W/state.sumW-meanLat*meanLat)
+			varLon := math.Max(0, state.sumLon2W/state.sumW-meanLon*meanLon)
+			latM := math.Sqrt(varLat) * 111320
+			lonM := math.Sqrt(varLon) * 111320 * math.Cos(meanLat*math.Pi/180)
+			radius := math.Sqrt(latM*latM+lonM*lonM) + state.sumEPH/float64(state.positioned) + 15
+			if radius < 15 {
+				radius = 15
+			}
+			state.summary.Estimate = &Estimate{
+				Lat:        meanLat,
+				Lon:        meanLon,
+				RadiusM:    radius,
+				Method:     "weighted-centroid",
+				Positioned: state.positioned,
+			}
+		}
+		result.Cells = append(result.Cells, state.summary)
+	}
+	sort.Slice(result.Cells, func(i, j int) bool { return result.Cells[i].CellKey < result.Cells[j].CellKey })
 	return result, nil
 }
 
@@ -193,8 +319,8 @@ func WriteSession(sessionDir string) (*Result, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	if len(result.APs) == 0 {
-		return result, "", errors.New("session contains no access point observations")
+	if len(result.APs) == 0 && len(result.Cells) == 0 {
+		return result, "", errors.New("session contains no observations")
 	}
 	data, err := json.MarshalIndent(result, "", "\t")
 	if err != nil {

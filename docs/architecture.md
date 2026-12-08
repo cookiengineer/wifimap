@@ -41,6 +41,7 @@ explicitly enabled.
 | `source/beacondb` | Optional beaconDB geolocation lookup |
 | `source/wigleapi` | WiGLE API client, bounded pulls, raw datasets, sanitization |
 | `source/parsers/wigle` | WiGLE CSV/KML parsing and fixture/seed conversion |
+| `source/parsers/android` | Android JSONL session import |
 | `source/atlas` | PMTiles metadata, planning, extraction, and loopback serving |
 | `source/cache` | XDG cache, points generation, map state, atlas migration |
 | `source/assets` | Embedded city index and Protomaps style |
@@ -202,6 +203,7 @@ permissions where credentials or raw data may be present.
 ## Schemas and compatibility
 
 - `model.Version` is `1` for persisted observation, fix, and session records.
+- `ScanBatch` has an optional `cells` array for GSM/WCDMA/LTE/CDMA/NR observations.
 - Sessions use the `wifimap/session/v1` schema.
 - Points documents and sidecars use `wifimap/points/v1`.
 - Atlas metadata uses `wifimap/atlas/v1`.

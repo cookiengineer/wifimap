@@ -34,13 +34,15 @@ type ScanLocator interface {
 
 // Stats summarises a sampler run.
 type Stats struct {
-	Scans        int64  `json:"scans"`
-	Observations int64  `json:"observations"`
-	Fixes        int64  `json:"fixes"`
-	Errors       int64  `json:"errors"`
-	StartedAt    string `json:"started_at"`
-	EndedAt      string `json:"ended_at"`
-	DurationMS   int64  `json:"duration_ms"`
+	Scans            int64  `json:"scans"`
+	Observations     int64  `json:"observations"`
+	Cells            int64  `json:"cells"`
+	CellObservations int64  `json:"cell_observations"`
+	Fixes            int64  `json:"fixes"`
+	Errors           int64  `json:"errors"`
+	StartedAt        string `json:"started_at"`
+	EndedAt          string `json:"ended_at"`
+	DurationMS       int64  `json:"duration_ms"`
 }
 
 // Run performs scans until ctx is cancelled, the duration is reached, or the
@@ -76,7 +78,17 @@ func Run(ctx context.Context, backend scanner.Backend, loc location.Provider, wr
 	consecutiveErrors := 0
 	runOnce := func() error {
 		scanStarted := time.Now()
-		observations, err := backend.Scan(ctx)
+		var observations []model.Observation
+		var cells []model.CellObservation
+		var err error
+		if full, ok := backend.(scanner.FullBackend); ok {
+			var result model.ScanResult
+			result, err = full.ScanAll(ctx)
+			observations = result.APs
+			cells = result.Cells
+		} else {
+			observations, err = backend.Scan(ctx)
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -133,6 +145,7 @@ func Run(ctx context.Context, backend scanner.Backend, loc location.Provider, wr
 			DurationMS: scanEnded.Sub(scanStarted).Milliseconds(),
 			Origin:     backend.Name(),
 			APs:        observations,
+			Cells:      cells,
 		}
 		if fix != nil {
 			summary := &model.FixSummary{
@@ -155,7 +168,11 @@ func Run(ctx context.Context, backend scanner.Backend, loc location.Provider, wr
 		}
 		stats.Scans++
 		stats.Observations += int64(len(observations))
-		opts.Logger.Printf("scan %d: %d APs", stats.Scans, len(observations))
+		stats.CellObservations += int64(len(cells))
+		if len(cells) > 0 {
+			stats.Cells++
+		}
+		opts.Logger.Printf("scan %d: %d APs, %d cells", stats.Scans, len(observations), len(cells))
 		return nil
 	}
 

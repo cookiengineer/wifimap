@@ -22,6 +22,8 @@ access. Online lookups are optional and disabled by default.
 - Supports multiple Wi-Fi scanners like `iw` (requires root), NetworkManager's `nmcli`
   (percentage signal), and Kismet's REST API.
 - Supports multiple GPS sources like `gpsd`, GeoClue2, and an automatic mode.
+- Includes a companion Android app for USB-tethered gpsd/Kismet live sensing or
+  standalone Wi-Fi + GSM/LTE recording.
 - Fingerprints local-first with k-nearest-neighbor matching, then a signal-weighted
   and accuracy-weighted access-point distance.
 - Supports optional beaconDB and live WiGLE lookups when explicitly enabled.
@@ -152,6 +154,8 @@ See [e2e-tests/README.md](e2e-tests/README.md) for details.
   and the scan/positioning/map pipelines.
 - [Datasets and import workflows](docs/datasets.md) describes where to get city,
   basemap, WiGLE, and own-scan data; how to process, import, seed, and use it.
+- [Android/USB sensor](docs/android.md) describes the companion Android app,
+  USB-tethered gpsd/Kismet live mode, JSONL recording, and import.
 - [Integrations](docs/integrations.md) describes Kismet, gpsd, GeoClue2,
   NetworkManager/iw, systemd, WiGLE, and beaconDB.
 - [Toolchain](docs/toolchain.md) describes the `toolchain` module, CLIs, Makefile

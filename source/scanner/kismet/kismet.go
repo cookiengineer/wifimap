@@ -50,6 +50,7 @@ var fieldList = []string{
 	"kismet.device.base.crypt",
 	"kismet.device.base.signal",
 	"kismet.device.base.location",
+	"kismet.device.base.cell",
 }
 
 // New creates a Kismet backend.
@@ -81,6 +82,14 @@ func (b *Backend) Name() string { return model.OriginKismet }
 func (b *Backend) Close() error { return nil }
 
 func (b *Backend) Scan(ctx context.Context) ([]model.Observation, error) {
+	result, err := b.ScanAll(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return result.APs, nil
+}
+
+func (b *Backend) ScanAll(ctx context.Context) (model.ScanResult, error) {
 	since := "-5"
 	if b.lastTime > 0 {
 		since = strconv.FormatInt(b.lastTime-1, 10)
@@ -89,30 +98,45 @@ func (b *Backend) Scan(ctx context.Context) ([]model.Observation, error) {
 
 	devices, err := b.fetch(ctx, url)
 	if err != nil {
-		return nil, err
+		return model.ScanResult{}, err
 	}
 
 	now := time.Now().Unix()
-	var result []model.Observation
+	var result model.ScanResult
 	for _, device := range devices {
 		flat := map[string]any{}
 		flatten("", device, flat)
 
 		key := getString(flat, "kismet.device.base.key")
 		mac := strings.ToLower(getString(flat, "kismet.device.base.macaddr"))
+		phyname := getString(flat, "kismet.device.base.phyname")
+		typeName := getString(flat, "kismet.device.base.type")
+		typeLower := strings.ToLower(typeName)
+		phynameLower := strings.ToLower(phyname)
+
+		cellType := cellTypeFromKismet(phyname, typeName)
+		isWifi := phynameLower == "" ||
+			strings.Contains(phynameLower, "802.11") ||
+			strings.Contains(phynameLower, "wi-fi")
+		if cellType != "" {
+			cell, ok := b.cellObservation(flat, key, mac, typeName, phyname, cellType, now)
+			if ok {
+				result.Cells = append(result.Cells, cell)
+				if last := int64(getNumber(flat, "kismet.device.base.last_time")); last > b.lastTime {
+					b.lastTime = last
+				}
+			}
+			continue
+		}
+		if !isWifi {
+			continue
+		}
 		if mac == "" || !looksLikeMAC(mac) {
 			continue
 		}
 		if key == "" {
 			key = mac
 		}
-
-		phyname := strings.ToLower(getString(flat, "kismet.device.base.phyname"))
-		if phyname != "" && !strings.Contains(phyname, "802.11") && !strings.Contains(phyname, "wi-fi") {
-			continue
-		}
-		typeName := getString(flat, "kismet.device.base.type")
-		typeLower := strings.ToLower(typeName)
 		if strings.Contains(typeLower, "client") && !strings.Contains(typeLower, "ap") {
 			continue
 		}
@@ -167,11 +191,127 @@ func (b *Backend) Scan(ctx context.Context) ([]model.Observation, error) {
 				"kismet_last_time": strconv.FormatInt(lastTime, 10),
 			},
 		}
-		result = append(result, obs)
+		result.APs = append(result.APs, obs)
 	}
 
-	sort.Slice(result, func(i, j int) bool { return result[i].BSSID < result[j].BSSID })
+	sort.Slice(result.APs, func(i, j int) bool { return result.APs[i].BSSID < result.APs[j].BSSID })
+	sort.Slice(result.Cells, func(i, j int) bool { return result.Cells[i].CellKey < result.Cells[j].CellKey })
 	return result, nil
+}
+
+func (b *Backend) cellObservation(
+	flat map[string]any,
+	key string,
+	mac string,
+	typeName string,
+	phyname string,
+	cellType string,
+	now int64,
+) (model.CellObservation, bool) {
+	lastTime := int64(getNumber(flat, "kismet.device.base.last_time"))
+	if lastTime == 0 {
+		lastTime = now
+	}
+	if key == "" {
+		key = mac
+	}
+
+	mcc := firstNonEmpty(
+		getString(flat, "kismet.device.base.cell.mcc"),
+		getString(flat, "kismet.device.base.cell.mcc_string"),
+	)
+	mnc := firstNonEmpty(
+		getString(flat, "kismet.device.base.cell.mnc"),
+		getString(flat, "kismet.device.base.cell.mnc_string"),
+	)
+	lac := int64(getNumber(flat, "kismet.device.base.cell.lac"))
+	cid := int64(getNumber(flat, "kismet.device.base.cell.cid"))
+	tac := int64(getNumber(flat, "kismet.device.base.cell.tac"))
+	pci := int(getNumber(flat, "kismet.device.base.cell.pci"))
+	arfcn := int(getNumber(flat, "kismet.device.base.cell.arfcn"))
+	sid := int(getNumber(flat, "kismet.device.base.cell.sid"))
+	nid := int(getNumber(flat, "kismet.device.base.cell.nid"))
+	bid := int(getNumber(flat, "kismet.device.base.cell.bid"))
+	if lac == 0 {
+		lac = int64(getNumber(flat, "kismet.device.base.cell.tac"))
+	}
+	if key == "" {
+		switch {
+		case sid > 0 && nid > 0 && bid > 0:
+			key = fmt.Sprintf("%d_%d_%d", sid, nid, bid)
+		case mcc != "" && mnc != "" && (tac > 0 || lac > 0) && (cid > 0 || tac > 0):
+			xac := lac
+			if xac == 0 {
+				xac = tac
+			}
+			key = fmt.Sprintf("%s%s_%d_%d", mcc, mnc, xac, cid)
+		}
+	}
+	if key == "" {
+		return model.CellObservation{}, false
+	}
+	if previous, ok := b.seen[key]; ok && lastTime <= previous {
+		return model.CellObservation{}, false
+	}
+
+	var signal *int
+	if value, ok := findNumberSuffix(flat, ".last_signal"); ok {
+		valueInt := int(value)
+		signal = &valueInt
+	} else if value, ok := findNumberSuffix(flat, ".signal"); ok {
+		valueInt := int(value)
+		signal = &valueInt
+	}
+	seenMS := (now - lastTime) * 1000
+	if seenMS < 0 {
+		seenMS = 0
+	}
+	b.seen[key] = lastTime
+	return model.CellObservation{
+		Type:         cellType,
+		CellKey:      key,
+		NetworkName:  getString(flat, "kismet.device.base.name"),
+		MCC:          mcc,
+		MNC:          mnc,
+		LAC:          lac,
+		CID:          cid,
+		TAC:          tac,
+		PCI:          pci,
+		ARFCN:        arfcn,
+		SID:          sid,
+		NID:          nid,
+		BID:          bid,
+		SignalDBM:    signal,
+		SignalSource: strings.ToLower(cellType) + "_dbm",
+		SeenMS:       seenMS,
+	}, true
+}
+
+func cellTypeFromKismet(phyname, typeName string) string {
+	combined := strings.ToUpper(strings.TrimSpace(phyname + " " + typeName))
+	switch {
+	case strings.Contains(combined, "LTE"):
+		return "LTE"
+	case strings.Contains(combined, "NR") || strings.Contains(combined, "5G"):
+		return "NR"
+	case strings.Contains(combined, "WCDMA") || strings.Contains(combined, "UMTS"):
+		return "WCDMA"
+	case strings.Contains(combined, "CDMA"):
+		return "CDMA"
+	case strings.Contains(combined, "GSM"):
+		return "GSM"
+	default:
+		return ""
+	}
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
 }
 
 func (b *Backend) fetch(ctx context.Context, url string) ([]map[string]any, error) {

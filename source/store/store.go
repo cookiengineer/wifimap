@@ -148,6 +148,18 @@ func (w *SessionWriter) Dir() string { return w.dir }
 // Meta returns a copy of the session metadata.
 func (w *SessionWriter) Meta() model.Session { return w.meta }
 
+// UpdateMeta mutates the session metadata and rewrites session.json. It is
+// used by importers to preserve source timestamps and device details.
+func (w *SessionWriter) UpdateMeta(update func(*model.Session)) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return fmt.Errorf("session is closed")
+	}
+	update(&w.meta)
+	return w.writeMeta()
+}
+
 // SetWigle updates the WiGLE import provenance and rewrites session.json.
 func (w *SessionWriter) SetWigle(provenance *model.WigleProvenance) error {
 	w.mu.Lock()
@@ -327,6 +339,26 @@ func LoadSession(dir string) (model.Session, error) {
 		return meta, err
 	}
 	return meta, nil
+}
+
+// UpdateSessionMeta loads, mutates, and rewrites session.json after a writer
+// has closed. It is used by importers that need to preserve source timestamps.
+func UpdateSessionMeta(dir string, update func(*model.Session)) error {
+	meta, err := LoadSession(dir)
+	if err != nil {
+		return err
+	}
+	update(&meta)
+	data, err := json.MarshalIndent(meta, "", "\t")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	tmp := filepath.Join(dir, SessionFile+".tmp")
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(dir, SessionFile))
 }
 
 // FindSession resolves an id or a path to a session directory.

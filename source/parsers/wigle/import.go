@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -97,7 +98,13 @@ func ImportCSV(ctx context.Context, path string, writer *store.SessionWriter, op
 			summary.Invalid++
 			continue
 		}
-		if _, ok := normalizeMAC(row.MAC); !ok {
+		isCell := isCellType(rowType)
+		if rowType == "WIFI" {
+			if _, ok := normalizeMAC(row.MAC); !ok {
+				summary.Invalid++
+				continue
+			}
+		} else if !isCell {
 			summary.Invalid++
 			continue
 		}
@@ -127,30 +134,40 @@ func ImportCSV(ctx context.Context, path string, writer *store.SessionWriter, op
 			summary.NoLocation++
 		}
 
-		obs := model.Observation{
-			BSSID:       row.MAC,
-			SSID:        row.SSID,
-			AuthModeRaw: row.AuthMode,
-			Security:    securityFromAuthMode(row.AuthMode),
-			Type:        rowType,
-			ImportMeta:  copyMeta(row.Raw),
-		}
-		if row.Frequency != nil {
-			obs.FrequencyMHz = *row.Frequency
-		}
-		if row.Channel != nil {
-			obs.Channel = *row.Channel
-		}
-		if row.RSSI != nil {
-			rssi := *row.RSSI
-			obs.RSSIDBM = &rssi
-		}
-
-		batch := model.ScanBatch{
-			V:      model.Version,
-			Origin: model.OriginWigle,
-			Fix:    fix,
-			APs:    []model.Observation{obs},
+		var batch model.ScanBatch
+		if isCell {
+			batch = model.ScanBatch{
+				V:      model.Version,
+				Origin: model.OriginWigle,
+				Fix:    fix,
+				APs:    []model.Observation{},
+				Cells:  []model.CellObservation{cellFromWigleRow(row)},
+			}
+		} else {
+			obs := model.Observation{
+				BSSID:       row.MAC,
+				SSID:        row.SSID,
+				AuthModeRaw: row.AuthMode,
+				Security:    securityFromAuthMode(row.AuthMode),
+				Type:        rowType,
+				ImportMeta:  copyMeta(row.Raw),
+			}
+			if row.Frequency != nil {
+				obs.FrequencyMHz = *row.Frequency
+			}
+			if row.Channel != nil {
+				obs.Channel = *row.Channel
+			}
+			if row.RSSI != nil {
+				rssi := *row.RSSI
+				obs.RSSIDBM = &rssi
+			}
+			batch = model.ScanBatch{
+				V:      model.Version,
+				Origin: model.OriginWigle,
+				Fix:    fix,
+				APs:    []model.Observation{obs},
+			}
 		}
 		if row.TimeValid {
 			batch.TS = row.FirstSeen.UTC().Format(time.RFC3339Nano)
@@ -180,6 +197,70 @@ func ImportCSV(ctx context.Context, path string, writer *store.SessionWriter, op
 		summary.Bounds = &bounds
 	}
 	return summary, nil
+}
+
+func isCellType(value string) bool {
+	switch strings.ToUpper(strings.TrimSpace(value)) {
+	case "GSM", "WCDMA", "LTE", "CDMA", "NR":
+		return true
+	default:
+		return false
+	}
+}
+
+func cellFromWigleRow(row *Row) model.CellObservation {
+	cellType := strings.ToUpper(strings.TrimSpace(row.Type))
+	cell := model.CellObservation{
+		Type:         cellType,
+		CellKey:      row.MAC,
+		NetworkName:  row.SSID,
+		SignalSource: "wigle-csv",
+	}
+	if row.Frequency != nil {
+		cell.ARFCN = *row.Frequency
+	}
+	if row.RSSI != nil {
+		signal := *row.RSSI
+		cell.SignalDBM = &signal
+	}
+	parts := strings.Split(row.MAC, "_")
+	if cellType == "CDMA" {
+		if len(parts) == 3 {
+			cell.SID = parseCellInt(parts[0])
+			cell.NID = parseCellInt(parts[1])
+			cell.BID = parseCellInt(parts[2])
+		}
+		return cell
+	}
+	auth := strings.SplitN(row.AuthMode, ";", 2)
+	if len(auth) == 2 {
+		operator := strings.TrimSpace(auth[1])
+		if len(operator) >= 5 {
+			cell.MCC = operator[:3]
+			cell.MNC = operator[3:]
+		}
+	}
+	if len(parts) == 3 {
+		xac := parseCellInt64(parts[1])
+		cid := parseCellInt64(parts[2])
+		cell.CID = cid
+		if cellType == "LTE" || cellType == "NR" {
+			cell.TAC = xac
+		} else {
+			cell.LAC = xac
+		}
+	}
+	return cell
+}
+
+func parseCellInt(value string) int {
+	parsed, _ := strconv.Atoi(strings.TrimSpace(value))
+	return parsed
+}
+
+func parseCellInt64(value string) int64 {
+	parsed, _ := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+	return parsed
 }
 
 func securityFromAuthMode(value string) string {

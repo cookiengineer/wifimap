@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"wifimap/model"
+	androidimport "wifimap/parsers/android"
 	"wifimap/parsers/wigle"
 	"wifimap/positioning"
 	"wifimap/store"
@@ -35,6 +36,8 @@ func run(args []string) int {
 		return cmdCSV(args[1:])
 	case "apijson":
 		return cmdAPIJSON(args[1:])
+	case "android":
+		return cmdAndroid(args[1:])
 	case "session":
 		return cmdSession(args[1:])
 	case "help", "-h", "--help":
@@ -54,6 +57,7 @@ Usage:
   wifimap-import kml --input DIR [--output DIR] [--data DIR] [options]
   wifimap-import csv --input FILE|DIR [--data DIR] [options]
   wifimap-import apijson --input FILE [--data DIR] [options]
+  wifimap-import android --input FILE|DIR [--data DIR] [options]
   wifimap-import session --input SESSION_DIR [--data DIR] [options]
 
 KML options:
@@ -78,6 +82,9 @@ Examples:
   wifimap-import csv --input WigleWifi.csv --data ~/.local/share/wifimap
 
   wifimap-import apijson --input wigle-raw.json --data ~/.local/share/wifimap
+
+  wifimap-import android --input "2026-12-08 07-50-03.jsonl" \
+    --data ~/.local/share/wifimap
 
   wifimap-import session --input ~/.local/share/wifimap/sessions/<id> \
     --data ~/.local/share/wifimap
@@ -184,6 +191,134 @@ func cmdKML(args []string) int {
 			*dataRoot, report.Seeded.AccessPoints, report.Seeded.Fingerprints, report.TotalAPs, report.TotalFingerprints)
 	}
 	return 0
+}
+
+func cmdAndroid(args []string) int {
+	fs := flag.NewFlagSet("android", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	input := fs.String("input", "", "Android session .jsonl file or directory")
+	dataRoot := fs.String("data", "", "wifimap data directory")
+	name := fs.String("name", "", "session name prefix")
+	dryRun := fs.Bool("dry-run", false, "parse without creating sessions")
+	jsonOut := fs.Bool("json", false, "print JSON")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *input == "" {
+		fmt.Fprintln(os.Stderr, "wifimap-import android: --input is required")
+		return 2
+	}
+	paths, err := androidFiles(*input)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "wifimap-import android: %v\n", err)
+		return 1
+	}
+	if len(paths) == 0 {
+		fmt.Fprintf(os.Stderr, "wifimap-import android: no .jsonl files found in %s\n", *input)
+		return 1
+	}
+	st := store.New(*dataRoot)
+	var reports []androidReport
+	for _, path := range paths {
+		report := androidReport{File: path}
+		var writer *store.SessionWriter
+		if !*dryRun {
+			sessionName := *name
+			if sessionName == "" {
+				sessionName = "android import " + filepath.Base(path)
+			}
+			writer, err = st.NewSession(store.NewSessionOptions{
+				Name:   sessionName,
+				Source: model.OriginAndroid,
+				Device: map[string]string{
+					"source": "android-jsonl",
+				},
+			})
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "wifimap-import android: create session: %v\n", err)
+				return 1
+			}
+		}
+		summary, importErr := androidimport.ImportJSONL(context.Background(), path, writer)
+		if importErr != nil {
+			if writer != nil {
+				_ = writer.Abort()
+			}
+			fmt.Fprintf(os.Stderr, "wifimap-import android: %s: %v\n", path, importErr)
+			return 1
+		}
+		if writer != nil {
+			_ = writer.UpdateMeta(func(meta *model.Session) {
+				if len(summary.Device) > 0 {
+					meta.Device = summary.Device
+				}
+				if summary.StartedAt != "" {
+					meta.StartedAt = summary.StartedAt
+				}
+				if summary.Session != "" && *name == "" {
+					meta.Name = summary.Session
+				}
+				meta.Notes = "imported from " + path
+			})
+			if err := writer.Close(); err != nil {
+				fmt.Fprintf(os.Stderr, "wifimap-import android: close session: %v\n", err)
+				return 1
+			}
+			if summary.EndedAt != "" {
+				_ = store.UpdateSessionMeta(writer.Dir(), func(meta *model.Session) {
+					meta.EndedAt = summary.EndedAt
+					if summary.Status != "" && summary.Status != "complete" {
+						meta.Status = "incomplete"
+					}
+				})
+			}
+			report.SessionID = writer.ID()
+			report.SessionDir = writer.Dir()
+		}
+		report.Summary = summary
+		reports = append(reports, report)
+		if !*jsonOut {
+			fmt.Printf("%s: gps=%d scans=%d aps=%d cells=%d skipped=%d",
+				filepath.Base(path), summary.GPSRecords, summary.ScanRecords, summary.APRecords, summary.CellRecords, summary.SkippedLines)
+			if report.SessionID != "" {
+				fmt.Printf(" session=%s", report.SessionID)
+			}
+			fmt.Println()
+			for _, warning := range summary.Warnings {
+				fmt.Fprintf(os.Stderr, "warning: %s\n", warning)
+			}
+		}
+	}
+	if *jsonOut {
+		if len(reports) == 1 {
+			_ = json.NewEncoder(os.Stdout).Encode(reports[0])
+		} else {
+			_ = json.NewEncoder(os.Stdout).Encode(reports)
+		}
+	}
+	return 0
+}
+
+type androidReport struct {
+	File       string                `json:"file"`
+	SessionID  string                `json:"session_id,omitempty"`
+	SessionDir string                `json:"session_dir,omitempty"`
+	Summary    androidimport.Summary `json:"summary"`
+}
+
+func androidFiles(input string) ([]string, error) {
+	info, err := os.Stat(input)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return []string{input}, nil
+	}
+	paths, err := filepath.Glob(filepath.Join(input, "*.jsonl"))
+	if err != nil {
+		return nil, err
+	}
+	return paths, nil
 }
 
 func cmdCSV(args []string) int {

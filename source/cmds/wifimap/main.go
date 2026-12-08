@@ -76,6 +76,7 @@ type appState struct {
 	mapWidget       *shumate.Map
 	overlay         *shumate.Overlay
 	pointsOverlay   *shumate.Overlay
+	cellsOverlay    *shumate.Overlay
 	mapHost         *gtk4.Box
 	mapPlaceholder  *gtk4.Label
 	mapAttached     bool
@@ -93,11 +94,15 @@ type appState struct {
 
 	cachedPoints      []cache.Point
 	accessPoints      []cache.Point
+	cellPoints        []cache.Point
+	sessionCells      []cache.Point
 	pointsLabel       *gtk4.Label
 	apCountLabel      *gtk4.Label
 	signalRadiiSwitch *gtk4.Switch
-	rangeCombo        *gtk4.ComboBoxText
+	showCellsSwitch   *gtk4.Switch
 	pointsInView      int
+	cellsInView       int
+	rangeCombo        *gtk4.ComboBoxText
 	pointsTimer       uint
 	lastViewport      geo.Bounds
 	lastViewportValid bool
@@ -376,6 +381,20 @@ func (a *appState) buildWindow() {
 	a.apCountLabel.SetMaxWidthChars(42)
 	a.apCountLabel.AddCSSClass("dim-label")
 	scanPage.Append(&a.apCountLabel.Widget)
+
+	cellsRow := gtk4.BoxNew(gtk4.OrientationHorizontal, 8)
+	cellsLabel := gtk4.LabelNew("Show GSM/LTE cells")
+	cellsLabel.SetXAlign(0)
+	cellsLabel.SetHExpand(true)
+	a.showCellsSwitch = gtk4.SwitchNew()
+	a.showCellsSwitch.SetActive(true)
+	a.showCellsSwitch.OnActivate(func() {
+		a.lastViewportValid = false
+		a.updatePointsOverlay()
+	})
+	cellsRow.Append(&cellsLabel.Widget)
+	cellsRow.Append(&a.showCellsSwitch.Widget)
+	scanPage.Append(&cellsRow.Widget)
 
 	scrolled := gtk4.ScrolledWindowNew()
 	scrolled.SetVExpand(true)
@@ -1118,7 +1137,7 @@ func (a *appState) loadAtlas(path, pointsOverride string, restoreView bool) erro
 	a.saveCacheState()
 	a.updateAtlasButton()
 	if pointsErr == nil {
-		a.setStatus(fmt.Sprintf("atlas ready: %s · %d Wi-Fi points", filepath.Base(resolved), len(a.cachedPoints)))
+		a.setStatus(fmt.Sprintf("atlas ready: %s · %d points", filepath.Base(resolved), len(a.cachedPoints)))
 	}
 	return nil
 }
@@ -1192,12 +1211,16 @@ func (a *appState) attachMap() {
 	if a.pointsOverlay == nil {
 		a.pointsOverlay = shumate.NewOverlay(a.mapWidget)
 	}
+	if a.cellsOverlay == nil {
+		a.cellsOverlay = shumate.NewOverlay(a.mapWidget)
+	}
 	if a.mapPlaceholder != nil {
 		a.mapHost.Remove(&a.mapPlaceholder.Widget)
 		a.mapPlaceholder = nil
 	}
 	container := gtk4.OverlayNew()
 	container.SetChild(a.mapWidget.Widget)
+	container.AddOverlay(a.cellsOverlay.Widget)
 	container.AddOverlay(a.pointsOverlay.Widget)
 	container.AddOverlay(a.overlay.Widget)
 	recenter := gtk4.ButtonNewWithLabel("Recenter to GPS")
@@ -1286,8 +1309,34 @@ func (a *appState) updatePointsOverlay() {
 		a.pointsOverlay.AddDots(groups[source], pointColor(source), 4.5)
 	}
 	a.pointsInView = len(points)
-	cache.Debugf("viewport %.5f,%.5f..%.5f,%.5f zoom=%.2f: %d of %d access points, %d signal radii",
-		bounds.Min.Lat, bounds.Min.Lon, bounds.Max.Lat, bounds.Max.Lon, zoom, len(points), len(a.accessPoints), radiiCount)
+	if a.cellsOverlay != nil {
+		a.cellsOverlay.Clear()
+	}
+	a.cellsInView = 0
+	if a.showCellsSwitch == nil || a.showCellsSwitch.GetActive() {
+		cells := cache.Filter(a.cellPoints, bounds, 0)
+		cellGroups := map[string][]geo.Point{}
+		for _, point := range cells {
+			cellType := point.CellType
+			if cellType == "" {
+				cellType = "CELL"
+			}
+			cellGroups[cellType] = append(cellGroups[cellType], geo.Point{Lat: point.Lat, Lon: point.Lon})
+		}
+		cellTypes := make([]string, 0, len(cellGroups))
+		for cellType := range cellGroups {
+			cellTypes = append(cellTypes, cellType)
+		}
+		sort.Strings(cellTypes)
+		for _, cellType := range cellTypes {
+			if a.cellsOverlay != nil {
+				a.cellsOverlay.AddDots(cellGroups[cellType], cellColor(cellType), 4.0)
+			}
+		}
+		a.cellsInView = len(cells)
+	}
+	cache.Debugf("viewport %.5f,%.5f..%.5f,%.5f zoom=%.2f: %d of %d access points, %d signal radii, %d cells",
+		bounds.Min.Lat, bounds.Min.Lon, bounds.Max.Lat, bounds.Max.Lon, zoom, len(points), len(a.accessPoints), radiiCount, a.cellsInView)
 	a.updatePointsLabel()
 }
 
@@ -1296,6 +1345,7 @@ func (a *appState) updatePointsLabel() {
 		return
 	}
 	total := len(a.accessPoints)
+	cellsTotal := len(a.cellPoints)
 	signals := 0
 	for _, point := range a.accessPoints {
 		if point.SignalDBM < 0 {
@@ -1303,12 +1353,12 @@ func (a *appState) updatePointsLabel() {
 		}
 	}
 	switch {
-	case total == 0:
-		a.pointsLabel.SetText("Wi-Fi points: none available")
-	case a.pointsInView == 0:
-		a.pointsLabel.SetText(fmt.Sprintf("Wi-Fi points: %d total · %d with signal · none in view", total, signals))
+	case total == 0 && cellsTotal == 0:
+		a.pointsLabel.SetText("Wi-Fi/cell points: none available")
+	case a.pointsInView == 0 && a.cellsInView == 0:
+		a.pointsLabel.SetText(fmt.Sprintf("Wi-Fi: %d total · %d with signal · Cells: %d total · none in view", total, signals, cellsTotal))
 	default:
-		a.pointsLabel.SetText(fmt.Sprintf("Wi-Fi points: %d in view · %d total · %d with signal", a.pointsInView, total, signals))
+		a.pointsLabel.SetText(fmt.Sprintf("Wi-Fi: %d in view · %d total · Cells: %d in view · %d total", a.pointsInView, total, a.cellsInView, cellsTotal))
 	}
 }
 
@@ -1327,7 +1377,24 @@ func (a *appState) refreshPointsCache() {
 	a.updateAPList()
 	a.lastViewportValid = false
 	a.updatePointsOverlay()
-	a.setStatus(fmt.Sprintf("refreshed %s: %d Wi-Fi points", filepath.Base(a.activePoints), len(document.Points)))
+	a.setStatus(fmt.Sprintf("refreshed %s: %d points", filepath.Base(a.activePoints), len(document.Points)))
+}
+
+func cellColor(cellType string) shumate.Color {
+	switch strings.ToUpper(cellType) {
+	case "GSM":
+		return shumate.Color{R: 0.95, G: 0.55, B: 0.15, A: 0.9}
+	case "WCDMA":
+		return shumate.Color{R: 0.95, G: 0.75, B: 0.15, A: 0.9}
+	case "LTE":
+		return shumate.Color{R: 0.55, G: 0.35, B: 0.85, A: 0.9}
+	case "CDMA":
+		return shumate.Color{R: 0.65, G: 0.45, B: 0.25, A: 0.9}
+	case "NR":
+		return shumate.Color{R: 0.15, G: 0.55, B: 0.95, A: 0.9}
+	default:
+		return shumate.Color{R: 0.55, G: 0.55, B: 0.55, A: 0.9}
+	}
 }
 
 func pointColor(source string) shumate.Color {
@@ -1752,7 +1819,9 @@ func (a *appState) loadWiFiFile(path string) error {
 		return err
 	}
 	a.estimates = result.APs
+	a.sessionCells = cellPointsFromSummaries(result.Cells)
 	a.rebuildAccessPoints()
+	a.lastViewportValid = false
 	a.updateAPList()
 	a.updateMap(&result)
 	a.setStatus(fmt.Sprintf("%d session access points", len(result.APs)))
@@ -1760,7 +1829,82 @@ func (a *appState) loadWiFiFile(path string) error {
 }
 
 func (a *appState) rebuildAccessPoints() {
-	a.accessPoints = cache.MergeSessionPoints(a.cachedPoints, a.estimates)
+	wifiPoints := filterPointsKind(a.cachedPoints, "wifi")
+	a.accessPoints = cache.MergeSessionPoints(wifiPoints, a.estimates)
+	a.cellPoints = mergeCellPoints(filterPointsKind(a.cachedPoints, "cell"), a.sessionCells)
+}
+
+func filterPointsKind(points []cache.Point, kind string) []cache.Point {
+	result := make([]cache.Point, 0, len(points))
+	for _, point := range points {
+		pointKind := point.Kind
+		if pointKind == "" {
+			pointKind = "wifi"
+		}
+		if pointKind == kind {
+			result = append(result, point)
+		}
+	}
+	return result
+}
+
+func mergeCellPoints(cached, session []cache.Point) []cache.Point {
+	merged := make(map[string]cache.Point, len(cached)+len(session))
+	for _, point := range cached {
+		merged[strings.ToLower(point.BSSID)] = point
+	}
+	for _, point := range session {
+		merged[strings.ToLower(point.BSSID)] = point
+	}
+	result := make([]cache.Point, 0, len(merged))
+	for _, point := range merged {
+		result = append(result, point)
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].BSSID < result[j].BSSID })
+	return result
+}
+
+func cellPointsFromSummaries(cells []aggregate.CellSummary) []cache.Point {
+	result := make([]cache.Point, 0, len(cells))
+	for _, cell := range cells {
+		lat, lon, accuracy := 0.0, 0.0, 0.0
+		if cell.Estimate != nil {
+			lat, lon, accuracy = cell.Estimate.Lat, cell.Estimate.Lon, cell.Estimate.RadiusM
+		} else if cell.Best != nil {
+			lat, lon, accuracy = cell.Best.Lat, cell.Best.Lon, 30
+		} else {
+			continue
+		}
+		signal := 0.0
+		if cell.Best != nil {
+			signal = float64(cell.Best.RSSIDBM)
+		}
+		name := cell.NetworkName
+		if name == "" {
+			name = cell.Type
+		}
+		result = append(result, cache.Point{
+			BSSID:       cell.CellKey,
+			SSID:        name,
+			Lat:         lat,
+			Lon:         lon,
+			AccuracyM:   accuracy,
+			SignalDBM:   signal,
+			Source:      "own",
+			LastSeen:    cell.LastSeen,
+			Kind:        "cell",
+			CellType:    cell.Type,
+			NetworkName: cell.NetworkName,
+			MCC:         cell.MCC,
+			MNC:         cell.MNC,
+			LAC:         cell.LAC,
+			CID:         cell.CID,
+			TAC:         cell.TAC,
+			PCI:         cell.PCI,
+			ARFCN:       cell.ARFCN,
+		})
+	}
+	return result
 }
 
 func (a *appState) updateMap(result *aggregate.Result) {

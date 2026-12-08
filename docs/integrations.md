@@ -165,6 +165,26 @@ but do not by themselves produce dBm-based local fixes or AP estimates. Use
 GPS-backed sessions from any backend can still produce own fingerprints after
 aggregation only when the observations carry dBm values.
 
+## Android USB sensor
+
+The companion Android app can replace a local Wi-Fi adapter and GPS receiver
+for live capture. It exposes a gpsd JSON server and a Kismet REST subset over
+USB tethering:
+
+```sh
+wifimapctl scan \
+  --backend kismet \
+  --kismet http://192.168.42.129:2501 \
+  --gps gpsd \
+  --gps-addr 192.168.42.129:2947
+```
+
+Cell devices are exposed through the same Kismet endpoint and are stored in the
+session `scans.jsonl` under the optional `cells` array. Recorded Android JSONL
+sessions can be imported with `wifimap-import android` or
+`wifimapctl import android`. See [android.md](android.md) for the app workflow,
+MTP export, and limitations.
+
 ## systemd and sudo
 
 `source/systemd` wraps `systemctl` for status, start, stop, and wait operations.

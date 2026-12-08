@@ -25,6 +25,7 @@ import (
 	"wifimap/geo"
 	"wifimap/location"
 	"wifimap/model"
+	androidimport "wifimap/parsers/android"
 	"wifimap/parsers/wigle"
 	"wifimap/positioning"
 	"wifimap/sampler"
@@ -82,6 +83,7 @@ Usage:
   wifimapctl scan [options]
   wifimapctl doctor [--json]
   wifimapctl import wigle <file.csv> [options]
+  wifimapctl import android <file.jsonl> [options]
   wifimapctl sessions list [--json]
   wifimapctl aggregate [session-id|session-dir] [--json]
   wifimapctl atlas info <file.pmtiles> [--json]
@@ -593,8 +595,11 @@ func cmdDoctor(args []string) int {
 }
 
 func cmdImport(args []string) int {
+	if len(args) > 0 && args[0] == "android" {
+		return cmdImportAndroid(args[1:])
+	}
 	if len(args) == 0 || args[0] != "wigle" {
-		fmt.Fprintln(os.Stderr, "usage: wifimapctl import wigle <file.csv> [options]")
+		fmt.Fprintln(os.Stderr, "usage: wifimapctl import wigle <file.csv> [options] | wifimapctl import android <file.jsonl> [options]")
 		return 2
 	}
 	fs := flag.NewFlagSet("import wigle", flag.ContinueOnError)
@@ -609,7 +614,7 @@ func cmdImport(args []string) int {
 		return 2
 	}
 	if fs.NArg() != 1 {
-		fmt.Fprintln(os.Stderr, "usage: wifimapctl import wigle <file.csv> [options]")
+		fmt.Fprintln(os.Stderr, "usage: wifimapctl import wigle <file.csv> [options] | wifimapctl import android <file.jsonl> [options]")
 		return 2
 	}
 	path := fs.Arg(0)
@@ -709,6 +714,103 @@ func cmdImport(args []string) int {
 	return 0
 }
 
+func cmdImportAndroid(args []string) int {
+	fs := flag.NewFlagSet("import android", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	dataRoot := fs.String("data", "", "data directory")
+	name := fs.String("name", "", "session name")
+	dryRun := fs.Bool("dry-run", false, "parse without writing")
+	jsonOut := fs.Bool("json", false, "print JSON")
+	if err := parseWithPositional(fs, args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprintln(os.Stderr, "usage: wifimapctl import android <file.jsonl> [options]")
+		return 2
+	}
+	path := fs.Arg(0)
+	st := store.New(*dataRoot)
+	var writer *store.SessionWriter
+	var err error
+	if !*dryRun {
+		sessionName := *name
+		if sessionName == "" {
+			sessionName = "android import " + filepath.Base(path)
+		}
+		writer, err = st.NewSession(store.NewSessionOptions{
+			Name:   sessionName,
+			Source: model.OriginAndroid,
+			Device: map[string]string{
+				"hostname": hostname(),
+				"os":       runtime.GOOS,
+				"version":  version,
+			},
+		})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "wifimapctl import android: create session: %v\n", err)
+			return 1
+		}
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	summary, importErr := androidimport.ImportJSONL(ctx, path, writer)
+	if importErr != nil {
+		if writer != nil {
+			_ = writer.Abort()
+		}
+		fmt.Fprintf(os.Stderr, "wifimapctl import android: %v\n", importErr)
+		return 1
+	}
+	sessionID, sessionDir := "", ""
+	if writer != nil {
+		_ = writer.UpdateMeta(func(meta *model.Session) {
+			if len(summary.Device) > 0 {
+				meta.Device = summary.Device
+			}
+			if summary.StartedAt != "" {
+				meta.StartedAt = summary.StartedAt
+			}
+			if summary.Session != "" && *name == "" {
+				meta.Name = summary.Session
+			}
+			meta.Notes = "imported from " + path
+		})
+		if err := writer.Close(); err != nil {
+			fmt.Fprintf(os.Stderr, "wifimapctl import android: close session: %v\n", err)
+			return 1
+		}
+		if summary.EndedAt != "" {
+			_ = store.UpdateSessionMeta(writer.Dir(), func(meta *model.Session) {
+				meta.EndedAt = summary.EndedAt
+				if summary.Status != "" && summary.Status != "complete" {
+					meta.Status = "incomplete"
+				}
+			})
+		}
+		sessionID, sessionDir = writer.ID(), writer.Dir()
+	}
+	result := struct {
+		SessionID  string                `json:"session_id,omitempty"`
+		SessionDir string                `json:"session_dir,omitempty"`
+		Summary    androidimport.Summary `json:"summary"`
+	}{SessionID: sessionID, SessionDir: sessionDir, Summary: summary}
+	if *jsonOut {
+		_ = json.NewEncoder(os.Stdout).Encode(result)
+		return 0
+	}
+	fmt.Printf("file: %s\n", path)
+	fmt.Printf("gps=%d scans=%d aps=%d cells=%d skipped=%d\n",
+		summary.GPSRecords, summary.ScanRecords, summary.APRecords, summary.CellRecords, summary.SkippedLines)
+	if sessionID != "" {
+		fmt.Printf("session: %s\n", sessionID)
+		fmt.Printf("directory: %s\n", sessionDir)
+	}
+	for _, warning := range summary.Warnings {
+		fmt.Fprintf(os.Stderr, "warning: %s\n", warning)
+	}
+	return 0
+}
+
 func cmdSessions(args []string) int {
 	if len(args) == 0 || args[0] != "list" {
 		fmt.Fprintln(os.Stderr, "usage: wifimapctl sessions list [--json]")
@@ -773,7 +875,7 @@ func cmdAggregate(args []string) int {
 		}{Path: path, APs: len(result.APs), Data: result})
 		return 0
 	}
-	fmt.Printf("wrote %s (%d access points)\n", path, len(result.APs))
+	fmt.Printf("wrote %s (%d access points, %d cells)\n", path, len(result.APs), len(result.Cells))
 	return 0
 }
 
