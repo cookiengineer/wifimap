@@ -21,28 +21,31 @@ import (
 
 // Point is one Wi-Fi access point exported for map rendering.
 type Point struct {
-	BSSID        string  `json:"bssid"`
-	SSID         string  `json:"ssid,omitempty"`
-	Lat          float64 `json:"lat"`
-	Lon          float64 `json:"lon"`
-	AccuracyM    float64 `json:"accuracy_m,omitempty"`
-	SignalDBM    float64 `json:"signal_dbm,omitempty"`
-	Source       string  `json:"source,omitempty"`
-	LastSeen     string  `json:"last_seen,omitempty"`
-	Observations int     `json:"observations,omitempty"`
-	QoS          int     `json:"qos,omitempty"`
-	Kind         string  `json:"kind,omitempty"`
-	CellType     string  `json:"cell_type,omitempty"`
-	NetworkName  string  `json:"network_name,omitempty"`
-	MCC          string  `json:"mcc,omitempty"`
-	MNC          string  `json:"mnc,omitempty"`
-	LAC          int64   `json:"lac,omitempty"`
-	CID          int64   `json:"cid,omitempty"`
-	TAC          int64   `json:"tac,omitempty"`
-	PCI          int     `json:"pci,omitempty"`
-	ARFCN        int     `json:"arfcn,omitempty"`
-	Registered   bool    `json:"registered,omitempty"`
-	Serving      bool    `json:"serving,omitempty"`
+	BSSID          string  `json:"bssid"`
+	SSID           string  `json:"ssid,omitempty"`
+	Lat            float64 `json:"lat"`
+	Lon            float64 `json:"lon"`
+	AccuracyM      float64 `json:"accuracy_m,omitempty"`
+	RangeM         float64 `json:"range_m,omitempty"`
+	SignalDBM      float64 `json:"signal_dbm,omitempty"`
+	Source         string  `json:"source,omitempty"`
+	LastSeen       string  `json:"last_seen,omitempty"`
+	Observations   int     `json:"observations,omitempty"`
+	QoS            int     `json:"qos,omitempty"`
+	Kind           string  `json:"kind,omitempty"`
+	CellType       string  `json:"cell_type,omitempty"`
+	PositionMethod string  `json:"position_method,omitempty"`
+	SiteKey        string  `json:"site_key,omitempty"`
+	NetworkName    string  `json:"network_name,omitempty"`
+	MCC            string  `json:"mcc,omitempty"`
+	MNC            string  `json:"mnc,omitempty"`
+	LAC            int64   `json:"lac,omitempty"`
+	CID            int64   `json:"cid,omitempty"`
+	TAC            int64   `json:"tac,omitempty"`
+	PCI            int     `json:"pci,omitempty"`
+	ARFCN          int     `json:"arfcn,omitempty"`
+	Registered     bool    `json:"registered,omitempty"`
+	Serving        bool    `json:"serving,omitempty"`
 }
 
 // Document is a single-file JSON points export.
@@ -194,8 +197,14 @@ func BuildPoints(dataRoot string, bounds geo.Bounds) ([]Point, error) {
 				continue
 			}
 			lat, lon, accuracy := 0.0, 0.0, 0.0
+			positionMethod := ""
+			rangeM := 0.0
 			if cell.Estimate != nil {
 				lat, lon, accuracy = cell.Estimate.Lat, cell.Estimate.Lon, cell.Estimate.RadiusM
+				positionMethod = cell.Estimate.Method
+				if positionMethod == "osm-tower" || positionMethod == "osm-tower-cluster" {
+					rangeM = cell.Estimate.RadiusM
+				}
 			} else if cell.Best != nil {
 				lat, lon, accuracy = cell.Best.Lat, cell.Best.Lon, 30
 			} else {
@@ -209,26 +218,28 @@ func BuildPoints(dataRoot string, bounds geo.Bounds) ([]Point, error) {
 				signal = float64(cell.Best.RSSIDBM)
 			}
 			groups[key] = append(groups[key], pointCandidate{
-				SSID:         firstNonEmpty(cell.NetworkName, cell.Type),
-				Lat:          lat,
-				Lon:          lon,
-				AccuracyM:    accuracy,
-				SignalDBM:    signal,
-				Source:       "own",
-				LastSeen:     cell.LastSeen,
-				Observations: int(cell.Observations),
-				Kind:         "cell",
-				CellType:     cell.Type,
-				NetworkName:  cell.NetworkName,
-				MCC:          cell.MCC,
-				MNC:          cell.MNC,
-				LAC:          cell.LAC,
-				CID:          cell.CID,
-				TAC:          cell.TAC,
-				PCI:          cell.PCI,
-				ARFCN:        cell.ARFCN,
+				SSID:           firstNonEmpty(cell.NetworkName, cell.Type),
+				Lat:            lat,
+				Lon:            lon,
+				AccuracyM:      accuracy,
+				RangeM:         rangeM,
+				SignalDBM:      signal,
+				Source:         "own",
+				LastSeen:       cell.LastSeen,
+				Observations:   int(cell.Observations),
+				Kind:           "cell",
+				CellType:       cell.Type,
+				PositionMethod: positionMethod,
+				SiteKey:        cell.SiteKey,
+				NetworkName:    cell.NetworkName,
+				MCC:            cell.MCC,
+				MNC:            cell.MNC,
+				LAC:            cell.LAC,
+				CID:            cell.CID,
+				TAC:            cell.TAC,
+				PCI:            cell.PCI,
+				ARFCN:          cell.ARFCN,
 			})
-			covered[key] = true
 		}
 	}
 
@@ -243,27 +254,30 @@ func BuildPoints(dataRoot string, bounds geo.Bounds) ([]Point, error) {
 }
 
 type pointCandidate struct {
-	SSID         string
-	Lat          float64
-	Lon          float64
-	AccuracyM    float64
-	SignalDBM    float64
-	Source       string
-	LastSeen     string
-	Observations int
-	QoS          int
-	Kind         string
-	CellType     string
-	NetworkName  string
-	MCC          string
-	MNC          string
-	LAC          int64
-	CID          int64
-	TAC          int64
-	PCI          int
-	ARFCN        int
-	Registered   bool
-	Serving      bool
+	SSID           string
+	Lat            float64
+	Lon            float64
+	AccuracyM      float64
+	RangeM         float64
+	SignalDBM      float64
+	Source         string
+	LastSeen       string
+	Observations   int
+	QoS            int
+	Kind           string
+	CellType       string
+	PositionMethod string
+	SiteKey        string
+	NetworkName    string
+	MCC            string
+	MNC            string
+	LAC            int64
+	CID            int64
+	TAC            int64
+	PCI            int
+	ARFCN          int
+	Registered     bool
+	Serving        bool
 }
 
 func mergeCandidates(bssid string, candidates []pointCandidate) (Point, bool) {
@@ -290,6 +304,13 @@ func mergeCandidates(bssid string, candidates []pointCandidate) (Point, bool) {
 		kept = candidates
 	}
 	lat, lon := weightedCentroid(kept)
+	tower, hasTower := towerCandidate(kept)
+	if hasTower {
+		// A cached OSM tower match is authoritative. Do not average it with a
+		// weighted-centroid fallback from a session aggregated before tower
+		// data was available.
+		lat, lon = tower.Lat, tower.Lon
+	}
 
 	strongest := 0.0
 	accuracySum := 0.0
@@ -298,6 +319,9 @@ func mergeCandidates(bssid string, candidates []pointCandidate) (Point, bool) {
 	ssid := ""
 	source := "local"
 	observations := 0
+	rangeM := 0.0
+	positionMethod := ""
+	siteKey := ""
 	for _, candidate := range kept {
 		if ssid == "" && candidate.SSID != "" {
 			ssid = candidate.SSID
@@ -318,35 +342,58 @@ func mergeCandidates(bssid string, candidates []pointCandidate) (Point, bool) {
 		if sourceRank(candidate.Source) > sourceRank(source) {
 			source = normalizeSource(candidate.Source)
 		}
+		if candidate.RangeM > rangeM {
+			rangeM = candidate.RangeM
+		}
+		if positionMethod == "" && candidate.PositionMethod != "" {
+			positionMethod = candidate.PositionMethod
+		}
+		if siteKey == "" && candidate.SiteKey != "" {
+			siteKey = candidate.SiteKey
+		}
 		observations += candidate.Observations
 	}
 	accuracy := 30.0
-	if weightSum > 0 {
-		accuracy = accuracySum / weightSum
-	}
-	spread := 0.0
-	for _, candidate := range kept {
-		distance := geo.DistanceMeters(geo.Point{Lat: lat, Lon: lon}, geo.Point{Lat: candidate.Lat, Lon: candidate.Lon})
-		if distance > spread {
-			spread = distance
+	if hasTower {
+		accuracy = tower.AccuracyM
+		if accuracy <= 0 {
+			accuracy = 30
 		}
+		positionMethod = tower.PositionMethod
+		if tower.SiteKey != "" {
+			siteKey = tower.SiteKey
+		}
+	} else {
+		if weightSum > 0 {
+			accuracy = accuracySum / weightSum
+		}
+		spread := 0.0
+		for _, candidate := range kept {
+			distance := geo.DistanceMeters(geo.Point{Lat: lat, Lon: lon}, geo.Point{Lat: candidate.Lat, Lon: candidate.Lon})
+			if distance > spread {
+				spread = distance
+			}
+		}
+		accuracy = math.Max(10, math.Max(accuracy, spread))
 	}
-	accuracy = math.Max(10, math.Max(accuracy, spread))
 	if observations <= 0 {
 		observations = len(kept)
 	}
 	point := Point{
-		BSSID:        bssid,
-		SSID:         ssid,
-		Lat:          lat,
-		Lon:          lon,
-		AccuracyM:    accuracy,
-		SignalDBM:    strongest,
-		Source:       source,
-		LastSeen:     lastSeen,
-		Observations: observations,
-		QoS:          len(kept),
-		Kind:         "wifi",
+		BSSID:          bssid,
+		SSID:           ssid,
+		Lat:            lat,
+		Lon:            lon,
+		AccuracyM:      accuracy,
+		RangeM:         rangeM,
+		SignalDBM:      strongest,
+		Source:         source,
+		LastSeen:       lastSeen,
+		Observations:   observations,
+		QoS:            len(kept),
+		Kind:           "wifi",
+		PositionMethod: positionMethod,
+		SiteKey:        siteKey,
 	}
 	for _, candidate := range kept {
 		if candidate.Kind != "" {
@@ -390,6 +437,16 @@ func mergeCandidates(bssid string, candidates []pointCandidate) (Point, bool) {
 		point.BSSID = strings.TrimPrefix(bssid, "cell:")
 	}
 	return point, true
+}
+
+func towerCandidate(candidates []pointCandidate) (pointCandidate, bool) {
+	for _, candidate := range candidates {
+		switch candidate.PositionMethod {
+		case "osm-tower", "osm-tower-cluster":
+			return candidate, true
+		}
+	}
+	return pointCandidate{}, false
 }
 
 func dedupeCandidates(candidates []pointCandidate) []pointCandidate {

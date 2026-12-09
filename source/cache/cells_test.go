@@ -30,8 +30,9 @@ func TestBuildPointsIncludesCells(t *testing.T) {
 				TAC:          12345,
 				CID:          67890,
 				ARFCN:        6300,
+				SiteKey:      "lte|262|01|12345|265",
 				Observations: 1,
-				Estimate:     &aggregate.Estimate{Lat: 49.42, Lon: 11.03, RadiusM: 20},
+				Estimate:     &aggregate.Estimate{Lat: 49.42, Lon: 11.03, RadiusM: 20, Method: "osm-tower-cluster"},
 				Best:         &aggregate.Best{RSSIDBM: -95, Lat: 49.42, Lon: 11.03},
 			},
 		},
@@ -57,5 +58,27 @@ func TestBuildPointsIncludesCells(t *testing.T) {
 	}
 	if point.SignalDBM != -95 {
 		t.Fatalf("unexpected signal: %+v", point)
+	}
+	if point.SiteKey != "lte|262|01|12345|265" || point.PositionMethod != "osm-tower-cluster" {
+		t.Fatalf("unexpected cell site fields: %+v", point)
+	}
+	if point.RangeM != 20 {
+		t.Fatalf("unexpected cell range: %+v", point)
+	}
+}
+
+func TestMergeCandidatesPrefersTowerPosition(t *testing.T) {
+	point, ok := mergeCandidates("cell:lte|204|04|21916|103268", []pointCandidate{
+		{Lat: 52.385647, Lon: 4.639405, AccuracyM: 93, SignalDBM: -79, Source: "own", Kind: "cell", PositionMethod: "own-weighted-centroid"},
+		{Lat: 52.3840436, Lon: 4.6394626, AccuracyM: 15, RangeM: 15, SignalDBM: -79, Source: "own", Kind: "cell", PositionMethod: "osm-tower-cluster", SiteKey: "lte|204|04|21916|103268"},
+	})
+	if !ok {
+		t.Fatal("mergeCandidates returned false")
+	}
+	if point.Lat != 52.3840436 || point.Lon != 4.6394626 {
+		t.Fatalf("tower position was not authoritative: %+v", point)
+	}
+	if point.PositionMethod != "osm-tower-cluster" || point.SiteKey == "" || point.RangeM != 15 {
+		t.Fatalf("unexpected tower fields: %+v", point)
 	}
 }

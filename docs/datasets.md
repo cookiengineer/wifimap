@@ -17,6 +17,7 @@ where it is stored, and which commands perform each step.
 | WiGLE API JSON | sanitized/raw dataset | `wifimap-import apijson` | `apdb/` + `fingerprints/` |
 | Own scans | `iw`, `nmcli`, Kismet | GUI or `wifimapctl scan` | session JSONL |
 | Own fingerprints | GPS-tagged scans | automatic after scan/import | `fingerprints/own.jsonl` |
+| OSM cell towers | OpenStreetMap / Overpass | `wifimapctl towers fetch` or `towers import` | `~/.cache/wifimap/towers/*.jsonl` |
 | beaconDB / WiGLE lookup | Online service | `--beacondb-url` / `--wigle-live` | transient lookup result |
 
 The data root defaults to `~/.local/share/wifimap` and the cache root to
@@ -37,6 +38,34 @@ only CSV data is imported as CSV.
 
 CSV imports include Wi-Fi and cell types by default:
 `WIFI,GSM,WCDMA,LTE,CDMA,NR`.
+
+## Cell tower positions
+
+The Protomaps basemap keeps named POIs only, so many unnamed
+`man_made=tower` / `tower:type=communication` nodes are not present in the
+downloaded PMTiles archive. Wi-Fi Map therefore keeps an optional, separate OSM
+tower cache per atlas area:
+
+```bash
+wifimapctl towers fetch --atlas haarlem-nl-15km.pmtiles
+wifimapctl towers info
+```
+
+`towers fetch` uses Overpass and needs network access once; later aggregations
+reuse the cache offline. For a local OSM XML extract, use:
+
+```bash
+wifimapctl towers import --osm haarlem.osm --atlas haarlem-nl-15km.pmtiles
+```
+
+The GTK Atlas download does this automatically for the downloaded atlas bounds.
+The fetch is best-effort: if Overpass is unavailable, the atlas download still
+succeeds and the tower layer remains empty until the next refresh.
+
+When tower data exists for the active area, LTE cells are grouped by eNB
+(`CID >> 8`) and matched to towers using their recorded RSRP and GPS fixes.
+`wifimapctl cells sites <session>` shows the detected site, sector IDs, and
+candidate towers; add `--write` to store the result in the session aggregate.
 
 ## City search index
 

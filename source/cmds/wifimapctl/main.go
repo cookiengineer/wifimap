@@ -57,6 +57,10 @@ func run(args []string) int {
 		return cmdAggregate(args[1:])
 	case "atlas":
 		return cmdAtlas(args[1:])
+	case "towers":
+		return cmdTowers(args[1:])
+	case "cells":
+		return cmdCells(args[1:])
 	case "wigle":
 		return cmdWigle(args[1:])
 	case "cache":
@@ -89,6 +93,10 @@ Usage:
   wifimapctl atlas plan --bbox minLon,minLat,maxLon,maxLat --zoom 6-15
   wifimapctl atlas fetch --input <url|file> --output <file.pmtiles> --bbox ... --zoom 6-15
   wifimapctl atlas serve <file.pmtiles> [--addr 127.0.0.1:0]
+  wifimapctl towers fetch --atlas <file.pmtiles> [--refresh]
+  wifimapctl towers import --osm <file.osm> --atlas <file.pmtiles>
+  wifimapctl towers info [--json]
+  wifimapctl cells sites [session-id|session-dir] [--atlas <file.pmtiles>] [--write]
   wifimapctl wigle profile|transactions|search|pull|sanitize ...
   wifimapctl cache migrate|points|info ...
   wifimapctl version
@@ -301,7 +309,8 @@ func cmdScan(args []string) int {
 	}
 	pointsCount := 0
 	if atlasResolved != "" && pointsResolved != "" {
-		if _, _, err := aggregate.WriteSession(writer.Dir()); err != nil {
+		towers := loadCachedTowers(cacheStore, area)
+		if _, _, err := aggregate.WriteSessionWithTowers(writer.Dir(), towers); err != nil {
 			logger.Printf("aggregate session: %v", err)
 		}
 		document, err := cacheStore.WriteAreaPoints(st.Root, atlasResolved, area, pointsResolved)
@@ -487,10 +496,12 @@ func cmdCacheInfo(args []string) int {
 		})
 	}
 	state := cacheStore.LoadState()
+	towerAreas, _ := cacheStore.TowerAreaFiles()
 	summary := map[string]any{
 		"cache":   cacheStore.Root,
 		"atlases": atlases,
 		"points":  points,
+		"towers":  towerAreas,
 		"state":   state,
 	}
 	if *jsonOut {
@@ -503,6 +514,9 @@ func cmdCacheInfo(args []string) int {
 	}
 	for _, point := range points {
 		fmt.Printf("points: %s (%d, area=%s atlas=%s)\n", point.File, point.Count, point.Area, point.Atlas)
+	}
+	for _, area := range towerAreas {
+		fmt.Printf("towers: %s (%d, %s)\n", area.Area, area.Count, area.Source)
 	}
 	if state.LastAtlas != "" {
 		fmt.Printf("last atlas: %s\n", state.LastAtlas)
@@ -791,6 +805,10 @@ func cmdAggregate(args []string) int {
 	fs.SetOutput(os.Stderr)
 	jsonOut := fs.Bool("json", false, "print JSON")
 	dataRoot := fs.String("data", "", "data directory")
+	cacheRoot := fs.String("cache", "", "cache directory (default: XDG cache dir)")
+	atlasFlag := fs.String("atlas", "", "atlas path or cached basename for tower matching")
+	areaFlag := fs.String("area", "", "atlas area name for tower matching")
+	towersFlag := fs.String("towers", "", "tower JSONL file for tower matching")
 	if err := parseWithPositional(fs, args); err != nil {
 		return 2
 	}
@@ -809,20 +827,29 @@ func cmdAggregate(args []string) int {
 		fmt.Fprintf(os.Stderr, "wifimapctl aggregate: %v\n", err)
 		return 1
 	}
-	result, path, err := aggregate.WriteSession(dir)
+	cacheStore := cache.New(*cacheRoot)
+	towers, err := loadSiteTowers(cacheStore, *towersFlag, *atlasFlag, *areaFlag, dir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "wifimapctl aggregate: %v\n", err)
+		return 1
+	}
+	result, path, err := aggregate.WriteSessionWithTowers(dir, towers)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "wifimapctl aggregate: %v\n", err)
 		return 1
 	}
 	if *jsonOut {
 		_ = json.NewEncoder(os.Stdout).Encode(struct {
-			Path string            `json:"path"`
-			APs  int               `json:"aps"`
-			Data *aggregate.Result `json:"data"`
-		}{Path: path, APs: len(result.APs), Data: result})
+			Path  string            `json:"path"`
+			APs   int               `json:"aps"`
+			Cells int               `json:"cells"`
+			Sites int               `json:"cell_sites,omitempty"`
+			Data  *aggregate.Result `json:"data"`
+		}{Path: path, APs: len(result.APs), Cells: len(result.Cells), Sites: len(result.CellSites), Data: result})
 		return 0
 	}
-	fmt.Printf("wrote %s (%d access points, %d cells)\n", path, len(result.APs), len(result.Cells))
+	fmt.Printf("wrote %s (%d access points, %d cells, %d cell sites)\n",
+		path, len(result.APs), len(result.Cells), len(result.CellSites))
 	return 0
 }
 

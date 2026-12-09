@@ -84,8 +84,20 @@ wifimapctl import android "2026-12-08 07-50-03.jsonl" \
 The importer creates a normal wifimap session directory with `gps.jsonl`,
 `scans.jsonl` (including `cells`), `session.json` and `wifi.json`, then appends
 eligible `android-gps` fixes to `fingerprints/own.jsonl`. Cell observations are
-aggregated into `wifi.json` and drawn on the map; use the “Show GSM/LTE cells”
-switch in the Scan tab to toggle the cell layer.
+aggregated into `wifi.json` and drawn on the map. Wi-Fi access points are
+rendered in blue; cell towers use green. The Scan tab renders the cached OSM
+communication towers as green markers and draws green connection lines from
+each recorded scan fix to the matched tower. A tower only gets a range circle
+when the current session has recorded observations for it; that circle is drawn
+at every zoom level, with a filled center marker so the actual tower position
+stays visible. Unmatched towers remain green dots. Use the “Show GSM/LTE
+towers” switch to toggle that layer.
+
+LTE cells are grouped into physical sites by eNB (`CID >> 8`). When a cached
+OpenStreetMap tower file exists for the active atlas area, the app matches each
+site to nearby communication towers and places the cell marker at the detected
+site cluster. Populate the cache with `wifimapctl towers fetch --atlas <file>`
+or `wifimapctl towers import --osm <file> --atlas <file>`.
 
 The exported zip can be imported directly, either through the GTK **Import**
 button or headlessly:

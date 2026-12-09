@@ -12,7 +12,9 @@ import (
 	"sort"
 	"time"
 
+	"wifimap/cellmatch"
 	"wifimap/model"
+	"wifimap/osmtowers"
 	"wifimap/store"
 )
 
@@ -56,6 +58,7 @@ type CellSummary struct {
 	TAC          int64     `json:"tac,omitempty"`
 	PCI          int       `json:"pci,omitempty"`
 	ARFCN        int       `json:"arfcn,omitempty"`
+	SiteKey      string    `json:"site_key,omitempty"`
 	Observations int64     `json:"observations"`
 	FirstSeen    string    `json:"first_seen,omitempty"`
 	LastSeen     string    `json:"last_seen,omitempty"`
@@ -65,11 +68,13 @@ type CellSummary struct {
 
 // Result is the content of wifi.json.
 type Result struct {
-	V           int           `json:"v"`
-	Session     string        `json:"session,omitempty"`
-	GeneratedAt string        `json:"generated_at"`
-	APs         []APSummary   `json:"aps"`
-	Cells       []CellSummary `json:"cells,omitempty"`
+	V           int              `json:"v"`
+	Session     string           `json:"session,omitempty"`
+	GeneratedAt string           `json:"generated_at"`
+	APs         []APSummary      `json:"aps"`
+	Cells       []CellSummary    `json:"cells,omitempty"`
+	CellSites   []cellmatch.Site `json:"cell_sites,omitempty"`
+	CellLinks   []cellmatch.Link `json:"cell_links,omitempty"`
 }
 
 type apState struct {
@@ -101,6 +106,12 @@ type cellState struct {
 // AggregateSession reads scans.jsonl from a session directory and writes
 // wifi.json next to it.
 func AggregateSession(sessionDir string) (*Result, error) {
+	return AggregateSessionWithTowers(sessionDir, nil)
+}
+
+// AggregateSessionWithTowers is like AggregateSession but resolves cell sites
+// against cached OpenStreetMap communication towers when available.
+func AggregateSessionWithTowers(sessionDir string, towers []osmtowers.Tower) (*Result, error) {
 	path := filepath.Join(sessionDir, store.ScansFile)
 	file, err := os.Open(path)
 	if err != nil {
@@ -110,6 +121,7 @@ func AggregateSession(sessionDir string) (*Result, error) {
 
 	states := map[string]*apState{}
 	cellStates := map[string]*cellState{}
+	cellSamples := make([]cellmatch.Observation, 0)
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 64*1024), 8*1024*1024)
 	line := 0
@@ -234,6 +246,22 @@ func AggregateSession(sessionDir string) (*Result, error) {
 			if signal >= 0 {
 				continue
 			}
+			cellSamples = append(cellSamples, cellmatch.Observation{
+				CellKey:   obs.CellKey,
+				Type:      obs.Type,
+				MCC:       obs.MCC,
+				MNC:       obs.MNC,
+				LAC:       obs.LAC,
+				TAC:       obs.TAC,
+				CID:       obs.CID,
+				PCI:       obs.PCI,
+				ARFCN:     obs.ARFCN,
+				SignalDBM: signal,
+				Lat:       lat,
+				Lon:       lon,
+				EPHM:      eph,
+				TS:        batch.TS,
+			})
 			weight := math.Pow(10, float64(signal)/10)
 			if weight <= 0 || math.IsNaN(weight) || math.IsInf(weight, 0) {
 				continue
@@ -288,6 +316,14 @@ func AggregateSession(sessionDir string) (*Result, error) {
 	sort.Slice(result.APs, func(i, j int) bool { return result.APs[i].BSSID < result.APs[j].BSSID })
 	for _, state := range cellStates {
 		state.summary.Observations = state.observations
+		state.summary.SiteKey = cellmatch.SiteKeyFromParts(
+			state.summary.Type,
+			state.summary.MCC,
+			state.summary.MNC,
+			state.summary.LAC,
+			state.summary.TAC,
+			state.summary.CID,
+		)
 		if state.sumW > 0 {
 			meanLat := state.sumLatW / state.sumW
 			meanLon := state.sumLonW / state.sumW
@@ -303,19 +339,50 @@ func AggregateSession(sessionDir string) (*Result, error) {
 				Lat:        meanLat,
 				Lon:        meanLon,
 				RadiusM:    radius,
-				Method:     "weighted-centroid",
+				Method:     "own-weighted-centroid",
 				Positioned: state.positioned,
 			}
 		}
 		result.Cells = append(result.Cells, state.summary)
 	}
 	sort.Slice(result.Cells, func(i, j int) bool { return result.Cells[i].CellKey < result.Cells[j].CellKey })
+
+	sites := cellmatch.Match(cellSamples, towers, cellmatch.Options{})
+	result.CellSites = sites
+	result.CellLinks = cellmatch.Links(cellSamples, sites)
+	siteByKey := make(map[string]cellmatch.Site, len(sites))
+	for _, site := range sites {
+		siteByKey[site.SiteKey] = site
+	}
+	for index := range result.Cells {
+		site, ok := siteByKey[result.Cells[index].SiteKey]
+		if !ok || site.Lat == 0 && site.Lon == 0 {
+			continue
+		}
+		radius := site.RadiusM
+		if radius <= 0 {
+			radius = 30
+		}
+		result.Cells[index].Estimate = &Estimate{
+			Lat:        site.Lat,
+			Lon:        site.Lon,
+			RadiusM:    radius,
+			Method:     site.Method,
+			Positioned: int64(site.Observations),
+		}
+	}
 	return result, nil
 }
 
 // WriteSession aggregates a session and writes wifi.json atomically.
 func WriteSession(sessionDir string) (*Result, string, error) {
-	result, err := AggregateSession(sessionDir)
+	return WriteSessionWithTowers(sessionDir, nil)
+}
+
+// WriteSessionWithTowers aggregates a session with optional tower matching and
+// writes wifi.json atomically.
+func WriteSessionWithTowers(sessionDir string, towers []osmtowers.Tower) (*Result, string, error) {
+	result, err := AggregateSessionWithTowers(sessionDir, towers)
 	if err != nil {
 		return nil, "", err
 	}

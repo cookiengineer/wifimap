@@ -27,16 +27,19 @@ import (
 	"wifimap/bindings/gtk4"
 	"wifimap/bindings/shumate"
 	"wifimap/cache"
+	"wifimap/cellmatch"
 	appconfig "wifimap/config"
 	"wifimap/geo"
 	"wifimap/importer"
 	"wifimap/kismetlaunch"
 	"wifimap/location"
 	"wifimap/model"
+	"wifimap/osmtowers"
 	"wifimap/positioning"
 	"wifimap/scanner"
 	"wifimap/store"
 	"wifimap/systemd"
+	"wifimap/towerfetch"
 	"wifimap/wigleapi"
 )
 
@@ -97,6 +100,13 @@ type appState struct {
 	accessPoints      []cache.Point
 	cellPoints        []cache.Point
 	sessionCells      []cache.Point
+	atlasTowers       []osmtowers.Tower
+	cellLinks         []cellmatch.Link
+	cellTowerRanges   map[string]float64
+	cellLinksInView   int
+	towerFetchMu      sync.Mutex
+	towerFetching     map[string]bool
+	towerFetchTried   map[string]bool
 	pointsLabel       *gtk4.Label
 	apCountLabel      *gtk4.Label
 	signalRadiiSwitch *gtk4.Switch
@@ -255,6 +265,9 @@ func main() {
 		kismetService:   systemd.New("kismet.service"),
 		gpsService:      systemd.New("gpsd.service"),
 		knownSessions:   map[string]bool{},
+		cellTowerRanges: map[string]float64{},
+		towerFetching:   map[string]bool{},
+		towerFetchTried: map[string]bool{},
 	}
 	if runtime, err := kismetlaunch.LoadRuntime(""); err == nil && runtime != nil {
 		if state.kismetUser == "" {
@@ -388,7 +401,7 @@ func (a *appState) buildWindow() {
 	scanPage.Append(&a.apCountLabel.Widget)
 
 	cellsRow := gtk4.BoxNew(gtk4.OrientationHorizontal, 8)
-	cellsLabel := gtk4.LabelNew("Show GSM/LTE cells")
+	cellsLabel := gtk4.LabelNew("Show GSM/LTE towers")
 	cellsLabel.SetXAlign(0)
 	cellsLabel.SetHExpand(true)
 	a.showCellsSwitch = gtk4.SwitchNew()
@@ -890,6 +903,7 @@ func (a *appState) finishAtlasFetch(result *atlas.Atlas, err error) {
 	a.focusSelectedCity()
 	a.refreshPointsCache()
 	a.setStatus("atlas ready: " + result.Name)
+	a.ensureAtlasTowers(cache.AreaName(result.Path), result.BBox, result.Path, true)
 }
 
 func (a *appState) downloadWigleData() {
@@ -1430,6 +1444,7 @@ func (a *appState) loadAtlas(path, pointsOverride string, restoreView bool) erro
 	cache.Debugf("zoom limits after atlas fit: %.1f..%.1f", minZoom, maxZoom)
 
 	area := cache.AreaName(resolved)
+	areaChanged := a.activeArea != area
 	pointsValue := pointsOverride
 	if pointsValue == "" {
 		pointsValue = a.pendingPoints
@@ -1446,6 +1461,10 @@ func (a *appState) loadAtlas(path, pointsOverride string, restoreView bool) erro
 	a.activeAtlas = resolved
 	a.activeArea = area
 	a.activePoints = pointsPath
+	if areaChanged {
+		a.cellLinks = nil
+		a.cellTowerRanges = map[string]float64{}
+	}
 
 	document, pointsErr := a.cache.EnsureAreaPoints(a.dataRoot, resolved, area, pointsPath, false)
 	if pointsErr != nil {
@@ -1479,6 +1498,10 @@ func (a *appState) loadAtlas(path, pointsOverride string, restoreView bool) erro
 	if pointsErr == nil {
 		a.setStatus(fmt.Sprintf("atlas ready: %s · %d points", filepath.Base(resolved), len(a.cachedPoints)))
 	}
+	if areaChanged && a.currentSession != "" {
+		a.loadSession(a.currentSession, false)
+	}
+	a.ensureAtlasTowers(area, server.Atlas.BBox, resolved, false)
 	return nil
 }
 
@@ -1653,30 +1676,57 @@ func (a *appState) updatePointsOverlay() {
 		a.cellsOverlay.Clear()
 	}
 	a.cellsInView = 0
+	a.cellLinksInView = 0
 	if a.showCellsSwitch == nil || a.showCellsSwitch.GetActive() {
-		cells := cache.Filter(a.cellPoints, bounds, 0)
-		cellGroups := map[string][]geo.Point{}
-		for _, point := range cells {
-			cellType := point.CellType
-			if cellType == "" {
-				cellType = "CELL"
+		linkColor := cellTowerColor()
+		linkColor.A = 0.55
+		for _, link := range a.cellLinks {
+			from := geo.Point{Lat: link.Lat, Lon: link.Lon}
+			to := geo.Point{Lat: link.TowerLat, Lon: link.TowerLon}
+			if !bounds.Contains(from) && !bounds.Contains(to) {
+				continue
 			}
-			cellGroups[cellType] = append(cellGroups[cellType], geo.Point{Lat: point.Lat, Lon: point.Lon})
-		}
-		cellTypes := make([]string, 0, len(cellGroups))
-		for cellType := range cellGroups {
-			cellTypes = append(cellTypes, cellType)
-		}
-		sort.Strings(cellTypes)
-		for _, cellType := range cellTypes {
 			if a.cellsOverlay != nil {
-				a.cellsOverlay.AddDots(cellGroups[cellType], cellColor(cellType), 4.0)
+				a.cellsOverlay.AddLine([]geo.Point{from, to}, linkColor, 1.25)
+			}
+			a.cellLinksInView++
+		}
+		towerBounds := bounds.Expand(0.02)
+		towers := make([]geo.Point, 0)
+		plainTowers := make([]geo.Point, 0)
+		rangeTowers := make([]geo.Point, 0)
+		circlePoints := make([]geo.Point, 0)
+		circleRadii := make([]float64, 0)
+		for _, tower := range a.atlasTowers {
+			point := geo.Point{Lat: tower.Lat, Lon: tower.Lon}
+			if !towerBounds.Contains(point) {
+				continue
+			}
+			towers = append(towers, point)
+			rangeM := a.cellTowerRanges[osmtowers.TowerKey(tower)]
+			if rangeM > 0 {
+				rangeTowers = append(rangeTowers, point)
+				circlePoints = append(circlePoints, point)
+				circleRadii = append(circleRadii, rangeM)
+			} else {
+				plainTowers = append(plainTowers, point)
 			}
 		}
-		a.cellsInView = len(cells)
+		if a.cellsOverlay != nil {
+			if len(circlePoints) > 0 {
+				a.cellsOverlay.AddCircles(circlePoints, circleRadii, cellTowerColor(), 1.0)
+			}
+			a.cellsOverlay.AddDots(plainTowers, cellTowerColor(), 6.0)
+			// Keep the actual tower position visible inside a large range
+			// circle. AddPoint draws a filled dot with a white outline.
+			for _, point := range rangeTowers {
+				a.cellsOverlay.AddPoint(point.Lat, point.Lon, cellTowerColor(), 10.0)
+			}
+		}
+		a.cellsInView = len(towers)
 	}
-	cache.Debugf("viewport %.5f,%.5f..%.5f,%.5f zoom=%.2f: %d of %d access points, %d signal radii, %d cells",
-		bounds.Min.Lat, bounds.Min.Lon, bounds.Max.Lat, bounds.Max.Lon, zoom, len(points), len(a.accessPoints), radiiCount, a.cellsInView)
+	cache.Debugf("viewport %.5f,%.5f..%.5f,%.5f zoom=%.2f: %d of %d access points, %d signal radii, %d towers, %d links",
+		bounds.Min.Lat, bounds.Min.Lon, bounds.Max.Lat, bounds.Max.Lon, zoom, len(points), len(a.accessPoints), radiiCount, a.cellsInView, a.cellLinksInView)
 	a.updatePointsLabel()
 }
 
@@ -1685,7 +1735,7 @@ func (a *appState) updatePointsLabel() {
 		return
 	}
 	total := len(a.accessPoints)
-	cellsTotal := len(a.cellPoints)
+	cellsTotal := len(a.atlasTowers)
 	signals := 0
 	for _, point := range a.accessPoints {
 		if point.SignalDBM < 0 {
@@ -1696,9 +1746,9 @@ func (a *appState) updatePointsLabel() {
 	case total == 0 && cellsTotal == 0:
 		a.pointsLabel.SetText("Wi-Fi/cell points: none available")
 	case a.pointsInView == 0 && a.cellsInView == 0:
-		a.pointsLabel.SetText(fmt.Sprintf("Wi-Fi: %d total · %d with signal · Cells: %d total · none in view", total, signals, cellsTotal))
+		a.pointsLabel.SetText(fmt.Sprintf("Wi-Fi: %d total · %d with signal · Towers: %d total · none in view", total, signals, cellsTotal))
 	default:
-		a.pointsLabel.SetText(fmt.Sprintf("Wi-Fi: %d in view · %d total · Cells: %d in view · %d total", a.pointsInView, total, a.cellsInView, cellsTotal))
+		a.pointsLabel.SetText(fmt.Sprintf("Wi-Fi: %d in view · %d total · Towers: %d in view · %d links · %d total", a.pointsInView, total, a.cellsInView, a.cellLinksInView, cellsTotal))
 	}
 }
 
@@ -1718,6 +1768,10 @@ func (a *appState) refreshPointsCache() {
 	a.lastViewportValid = false
 	a.updatePointsOverlay()
 	a.setStatus(fmt.Sprintf("refreshed %s: %d points", filepath.Base(a.activePoints), len(document.Points)))
+}
+
+func cellTowerColor() shumate.Color {
+	return shumate.Color{R: 0.1, G: 0.85, B: 0.35, A: 0.9}
 }
 
 func cellColor(cellType string) shumate.Color {
@@ -1740,13 +1794,13 @@ func cellColor(cellType string) shumate.Color {
 func pointColor(source string) shumate.Color {
 	switch source {
 	case "own":
-		return shumate.Color{R: 0.15, G: 0.85, B: 0.35, A: 0.9}
+		return shumate.Color{R: 0.15, G: 0.55, B: 0.95, A: 0.9}
 	case "wigle-kml":
 		return shumate.Color{R: 0.05, G: 0.7, B: 0.95, A: 0.8}
 	case "wigle":
 		return shumate.Color{R: 0.2, G: 0.45, B: 1.0, A: 0.7}
 	default:
-		return shumate.Color{R: 0.6, G: 0.6, B: 0.6, A: 0.65}
+		return shumate.Color{R: 0.35, G: 0.55, B: 0.85, A: 0.75}
 	}
 }
 
@@ -2110,6 +2164,141 @@ func (a *appState) refreshSessions() {
 	}
 }
 
+func (a *appState) sessionTowers(dir string) []osmtowers.Tower {
+	if a.cache == nil {
+		return nil
+	}
+	area := a.activeArea
+	if area == "" && dir != "" {
+		if session, err := store.LoadSession(dir); err == nil {
+			area = session.Area
+			if area == "" && session.Atlas != "" {
+				area = cache.AreaName(session.Atlas)
+			}
+		}
+	}
+	if area == "" {
+		return nil
+	}
+	towers, _, err := a.cache.LoadAreaTowers(area)
+	if err != nil {
+		return nil
+	}
+	return towers
+}
+
+func (a *appState) loadCachedAtlasTowers(area string) bool {
+	if a.cache == nil || area == "" {
+		a.atlasTowers = nil
+		return false
+	}
+	towers, _, err := a.cache.LoadAreaTowers(area)
+	if err != nil {
+		a.atlasTowers = nil
+		return false
+	}
+	a.atlasTowers = towers
+	a.lastViewportValid = false
+	return len(towers) > 0
+}
+
+func (a *appState) ensureAtlasTowers(area string, bounds geo.Bounds, atlasPath string, force bool) {
+	if a.cache == nil || area == "" {
+		return
+	}
+	if !force && a.loadCachedAtlasTowers(area) {
+		return
+	}
+	a.startTowerFetch(area, bounds, atlasPath, force)
+}
+
+func (a *appState) startTowerFetch(area string, bounds geo.Bounds, atlasPath string, force bool) {
+	a.towerFetchMu.Lock()
+	if a.towerFetching == nil {
+		a.towerFetching = map[string]bool{}
+	}
+	if a.towerFetching[area] {
+		a.towerFetchMu.Unlock()
+		return
+	}
+	if !force && a.towerFetchTried[area] {
+		a.towerFetchMu.Unlock()
+		return
+	}
+	a.towerFetching[area] = true
+	a.towerFetchMu.Unlock()
+
+	a.setStatus(fmt.Sprintf("atlas ready; fetching OSM communication towers for %s...", area))
+	go func() {
+		defer func() {
+			a.towerFetchMu.Lock()
+			delete(a.towerFetching, area)
+			a.towerFetchMu.Unlock()
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		result, err := towerfetch.Run(ctx, towerfetch.Options{
+			Cache:   a.cache,
+			Area:    area,
+			Bounds:  bounds,
+			Atlas:   atlasPath,
+			Refresh: force,
+		})
+		if err != nil {
+			gtk4.IdleAdd(func() {
+				a.towerFetchMu.Lock()
+				a.towerFetchTried[area] = true
+				a.towerFetchMu.Unlock()
+				a.setStatus("atlas ready; OSM tower data unavailable: " + err.Error())
+			})
+			return
+		}
+		gtk4.IdleAdd(func() {
+			a.towerFetchMu.Lock()
+			a.towerFetchTried[area] = true
+			a.towerFetchMu.Unlock()
+			a.loadCachedAtlasTowers(area)
+			if a.currentSession != "" && !a.scanning {
+				a.loadSession(a.currentSession, false)
+			}
+			a.lastViewportValid = false
+			a.updatePointsOverlay()
+			if result.Count == 0 {
+				a.setStatus("atlas ready; no OSM communication towers found for " + area)
+			} else {
+				a.setStatus(fmt.Sprintf("atlas ready; %d OSM communication towers cached", result.Count))
+			}
+		})
+	}()
+}
+
+func cellTowerRangesFromSites(sites []cellmatch.Site) map[string]float64 {
+	ranges := map[string]float64{}
+	for _, site := range sites {
+		if site.ObservedRangeM <= 0 || len(site.Candidates) == 0 {
+			continue
+		}
+		assigned := false
+		for _, candidate := range site.Candidates {
+			if !candidate.InCluster {
+				continue
+			}
+			key := osmtowers.TowerKey(candidate.Tower)
+			if site.ObservedRangeM > ranges[key] {
+				ranges[key] = site.ObservedRangeM
+			}
+			assigned = true
+		}
+		if !assigned {
+			key := osmtowers.TowerKey(site.Candidates[0].Tower)
+			if site.ObservedRangeM > ranges[key] {
+				ranges[key] = site.ObservedRangeM
+			}
+		}
+	}
+	return ranges
+}
+
 func (a *appState) onSessionChanged() {
 	id := a.sessionCombo.GetActiveID()
 	if id == "" || a.refreshing {
@@ -2128,7 +2317,7 @@ func (a *appState) loadSession(id string, center bool) {
 	}
 	// Regenerate the aggregate for completed sessions. During a live scan the
 	// file is still being written, so fall back to the previous wifi.json.
-	if _, _, err := aggregate.WriteSession(dir); err != nil {
+	if _, _, err := aggregate.WriteSessionWithTowers(dir, a.sessionTowers(dir)); err != nil {
 		if _, statErr := os.Stat(filepath.Join(dir, store.WifiFile)); statErr != nil {
 			a.setStatus("aggregate: " + err.Error())
 			return
@@ -2160,6 +2349,8 @@ func (a *appState) loadWiFiFile(path string) error {
 	}
 	a.estimates = result.APs
 	a.sessionCells = cellPointsFromSummaries(result.Cells)
+	a.cellLinks = append([]cellmatch.Link(nil), result.CellLinks...)
+	a.cellTowerRanges = cellTowerRangesFromSites(result.CellSites)
 	a.rebuildAccessPoints()
 	a.lastViewportValid = false
 	a.updateAPList()
@@ -2208,8 +2399,10 @@ func cellPointsFromSummaries(cells []aggregate.CellSummary) []cache.Point {
 	result := make([]cache.Point, 0, len(cells))
 	for _, cell := range cells {
 		lat, lon, accuracy := 0.0, 0.0, 0.0
+		positionMethod := ""
 		if cell.Estimate != nil {
 			lat, lon, accuracy = cell.Estimate.Lat, cell.Estimate.Lon, cell.Estimate.RadiusM
+			positionMethod = cell.Estimate.Method
 		} else if cell.Best != nil {
 			lat, lon, accuracy = cell.Best.Lat, cell.Best.Lon, 30
 		} else {
@@ -2224,24 +2417,26 @@ func cellPointsFromSummaries(cells []aggregate.CellSummary) []cache.Point {
 			name = cell.Type
 		}
 		result = append(result, cache.Point{
-			BSSID:       cell.CellKey,
-			SSID:        name,
-			Lat:         lat,
-			Lon:         lon,
-			AccuracyM:   accuracy,
-			SignalDBM:   signal,
-			Source:      "own",
-			LastSeen:    cell.LastSeen,
-			Kind:        "cell",
-			CellType:    cell.Type,
-			NetworkName: cell.NetworkName,
-			MCC:         cell.MCC,
-			MNC:         cell.MNC,
-			LAC:         cell.LAC,
-			CID:         cell.CID,
-			TAC:         cell.TAC,
-			PCI:         cell.PCI,
-			ARFCN:       cell.ARFCN,
+			BSSID:          cell.CellKey,
+			SSID:           name,
+			Lat:            lat,
+			Lon:            lon,
+			AccuracyM:      accuracy,
+			SignalDBM:      signal,
+			Source:         "own",
+			LastSeen:       cell.LastSeen,
+			Kind:           "cell",
+			CellType:       cell.Type,
+			PositionMethod: positionMethod,
+			SiteKey:        cell.SiteKey,
+			NetworkName:    cell.NetworkName,
+			MCC:            cell.MCC,
+			MNC:            cell.MNC,
+			LAC:            cell.LAC,
+			CID:            cell.CID,
+			TAC:            cell.TAC,
+			PCI:            cell.PCI,
+			ARFCN:          cell.ARFCN,
 		})
 	}
 	return result
@@ -2832,10 +3027,14 @@ func (a *appState) watchScan() {
 	if err != nil {
 		return
 	}
-	result, err := aggregate.AggregateSession(dir)
+	result, err := aggregate.AggregateSessionWithTowers(dir, a.sessionTowers(dir))
 	if err == nil {
 		a.estimates = result.APs
+		a.sessionCells = cellPointsFromSummaries(result.Cells)
+		a.cellLinks = append([]cellmatch.Link(nil), result.CellLinks...)
+		a.cellTowerRanges = cellTowerRangesFromSites(result.CellSites)
 		a.rebuildAccessPoints()
+		a.lastViewportValid = false
 		a.updateAPList()
 		a.updateMap(result)
 	}

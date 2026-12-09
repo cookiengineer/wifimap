@@ -28,6 +28,9 @@ access. Online lookups are optional and disabled by default.
   standalone Wi-Fi + GSM/LTE recording.
 - Fingerprints local-first with k-nearest-neighbor matching, then a signal-weighted
   and accuracy-weighted access-point distance.
+- Detects LTE cell sites by grouping sector CIDs and matching recorded signals
+  against cached OpenStreetMap communication tower positions, with green tower
+  ranges and per-scan connection lines on the map.
 - Supports optional beaconDB and live WiGLE lookups when explicitly enabled.
 - Supports Session recording and aggregation with JSONL GPS and scan logs.
 - Allows headless controls with the `wifimapctl` command that covers scanning,
@@ -171,7 +174,7 @@ Default XDG locations:
 
 ```text
 ~/.local/share/wifimap/       sessions, AP database, fingerprints
-~/.cache/wifimap/             offline atlases, points, last view state
+~/.cache/wifimap/             offline atlases, points, towers, last view state
 ~/.config/wifimap/settings.json
 ~/.local/state/wifimap/kismet private Kismet fallback state
 ```

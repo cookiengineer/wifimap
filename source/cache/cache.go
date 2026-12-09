@@ -17,7 +17,7 @@ const (
 	PointsSchema = "wifimap/points/v1"
 	// PointsGeneration is bumped when the derived point fields change and
 	// existing points files must be regenerated.
-	PointsGeneration = 4
+	PointsGeneration = 5
 )
 
 // Cache is a wifimap cache root.
@@ -58,6 +58,11 @@ func (c *Cache) AtlasesDir() string {
 	return filepath.Join(c.Root, "atlases")
 }
 
+// TowersDir returns the directory containing cached OSM communication towers.
+func (c *Cache) TowersDir() string {
+	return filepath.Join(c.Root, "towers")
+}
+
 // PointsDir returns the directory containing per-area Wi-Fi point files.
 func (c *Cache) PointsDir() string {
 	return filepath.Join(c.Root, "points")
@@ -70,7 +75,7 @@ func (c *Cache) StatePath() string {
 
 // EnsureDirs creates the cache directories with private permissions.
 func (c *Cache) EnsureDirs() error {
-	for _, dir := range []string{c.Root, c.AtlasesDir(), c.PointsDir()} {
+	for _, dir := range []string{c.Root, c.AtlasesDir(), c.TowersDir(), c.PointsDir()} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return err
 		}

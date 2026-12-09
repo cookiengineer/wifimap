@@ -12,3 +12,9 @@ protomaps-light.json
   Source: https://github.com/protomaps/basemaps
   License: BSD-3-Clause (style code)
   Map data: © OpenStreetMap contributors, ODbL
+
+Cached communication towers
+  Fetched on demand from OpenStreetMap or imported from a local OSM XML file.
+  Source: https://www.openstreetmap.org/
+  License: Open Database License 1.0 (ODbL)
+  Attribution: © OpenStreetMap contributors

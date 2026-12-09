@@ -215,6 +215,10 @@ permissions where credentials or raw data may be present.
 - Sessions use the `wifimap/session/v1` schema.
 - Points documents and sidecars use `wifimap/points/v1`.
 - Atlas metadata uses `wifimap/atlas/v1`.
+- Cached OSM tower data uses `wifimap/towers/v1`; aggregate `cell_sites` records
+  use the `wifimap/cellmatch` site model.
+- Aggregate `cell_links` records contain one scan fix and its matched tower
+  position for map connection lines.
 - The KML fixture index uses `wifimap/wigle-kml-index/v1`.
 - The embedded city index is a JSON array of `{n,a,cc,c,lat,lon,alt?}`
   records; population is intentionally not stored.
