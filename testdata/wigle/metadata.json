@@ -1,0 +1,20 @@
+{
+	"bbox": {
+		"min": {
+			"lat": 49.4,
+			"lon": 10.98
+		},
+		"max": {
+			"lat": 49.48,
+			"lon": 11.1
+		}
+	},
+	"fetched_at": "2026-12-07T15:23:06.9676864Z",
+	"networks": 2105,
+	"note": "BSSIDs and SSIDs are deterministic pseudonyms. Address and account data have been removed.",
+	"observations": 6720,
+	"only_mine": true,
+	"sanitized": true,
+	"source": "WiGLE API",
+	"version": 1
+}

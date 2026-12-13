@@ -1,0 +1,34 @@
+{
+	"kismet": {
+		"address": "http://127.0.0.1:2501",
+		"api_key": "replace-with-a-kismet-api-key"
+	},
+	"wigle": {
+		"api_name": "your-wigle-api-name",
+		"api_token": "your-wigle-api-token"
+	},
+	"positioning": {
+		"local": true,
+		"geoclue": true,
+		"beacondb": true,
+		"wigle": true,
+		"beacondb_url": "https://api.beacondb.net/v1/geolocate",
+		"allow_online_lookup": false,
+		"allow_submission": false,
+		"max_access_points": 12
+	},
+	"protomaps": {
+		"source": "https://build.protomaps.com/20261207.pmtiles"
+	},
+	"scan": {
+		"backend": "kismet",
+		"gps": "gpsd",
+		"gps_address": "127.0.0.1:2947",
+		"duration": "60s"
+	},
+	"atlas": {
+		"radius_km": 15,
+		"min_zoom": 6,
+		"max_zoom": 14
+	}
+}

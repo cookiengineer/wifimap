@@ -1,0 +1,25 @@
+{
+	"areas": {
+		"berlin": {
+			"cities": ["Berlin"],
+			"district": "Prenzlauer Berg",
+			"files": [
+				"20180403-*.kml",
+				"20180404-*.kml",
+				"20180515-00820.kml",
+				"20180515-00846.kml",
+				"20180515-00847.kml",
+				"20180515-00848.kml"
+			]
+		},
+		"hockenheim": {
+			"cities": ["Hockenheim"],
+			"district": "Hockenheim",
+			"files": [
+				"20180422-*.kml",
+				"20180425-*.kml",
+				"20180426-*.kml"
+			]
+		}
+	}
+}

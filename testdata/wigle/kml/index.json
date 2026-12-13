@@ -1,0 +1,29 @@
+{
+	"schema": "wifimap/wigle-kml-index/v1",
+	"areas": [
+		{
+			"area": "berlin",
+			"cities": [
+				"Berlin"
+			],
+			"district": "Prenzlauer Berg",
+			"files": 25,
+			"observations": 7507,
+			"networks": 4213,
+			"fingerprints": 601,
+			"path": "berlin.json"
+		},
+		{
+			"area": "hockenheim",
+			"cities": [
+				"Hockenheim"
+			],
+			"district": "Hockenheim",
+			"files": 17,
+			"observations": 5963,
+			"networks": 4433,
+			"fingerprints": 709,
+			"path": "hockenheim.json"
+		}
+	]
+}
