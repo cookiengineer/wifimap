@@ -59,6 +59,85 @@ func TestAggregateSessionCells(t *testing.T) {
 	}
 }
 
+func TestAggregateSessionClients(t *testing.T) {
+	dir := t.TempDir()
+	strong := -50
+	weak := -70
+	batches := []model.ScanBatch{
+		{
+			V:      model.Version,
+			TS:     "2026-12-08T07:50:05Z",
+			Origin: model.OriginKismet,
+			Fix:    &model.FixSummary{Lat: 49.42, Lon: 11.03},
+			APs:    []model.Observation{},
+			Clients: []model.ClientObservation{{
+				MAC:         "aa:bb:cc:dd:ee:10",
+				BSSID:       "aa:bb:cc:dd:ee:01",
+				SSID:        "HomeNet",
+				ProbedSSIDs: []string{"HomeNet"},
+				RSSIDBM:     &weak,
+				SeenMS:      1000,
+			}},
+		},
+		{
+			V:      model.Version,
+			TS:     "2026-12-08T07:50:10Z",
+			Origin: model.OriginKismet,
+			Fix:    &model.FixSummary{Lat: 49.43, Lon: 11.04},
+			APs:    []model.Observation{},
+			Clients: []model.ClientObservation{{
+				MAC:         "aa:bb:cc:dd:ee:10",
+				BSSID:       "aa:bb:cc:dd:ee:02",
+				SSID:        "CafeNet",
+				ProbedSSIDs: []string{"CafeNet"},
+				RSSIDBM:     &strong,
+				SeenMS:      500,
+			}},
+		},
+	}
+	var lines []byte
+	for _, batch := range batches {
+		data, err := json.Marshal(batch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, data...)
+		lines = append(lines, '\n')
+	}
+	if err := os.WriteFile(filepath.Join(dir, store.ScansFile), lines, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := AggregateSession(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.APs) != 0 || len(result.Cells) != 0 || len(result.Clients) != 1 {
+		t.Fatalf("unexpected aggregate: %+v", result)
+	}
+	client := result.Clients[0]
+	if client.MAC != "aa:bb:cc:dd:ee:10" || client.Observations != 2 {
+		t.Fatalf("unexpected client summary: %+v", client)
+	}
+	if client.BSSID != "aa:bb:cc:dd:ee:02" || client.SSID != "CafeNet" {
+		t.Fatalf("last BSSID/SSID not retained: %+v", client)
+	}
+	if len(client.ProbedSSIDs) != 2 ||
+		client.ProbedSSIDs[0] != "CafeNet" ||
+		client.ProbedSSIDs[1] != "HomeNet" {
+		t.Fatalf("unexpected probed SSIDs: %+v", client.ProbedSSIDs)
+	}
+	if client.Best == nil || client.Best.RSSIDBM != strong || client.Best.Lat != 49.43 {
+		t.Fatalf("unexpected best client sighting: %+v", client.Best)
+	}
+	if client.FirstSeen != "2026-12-08T07:50:05Z" || client.LastSeen != "2026-12-08T07:50:10Z" {
+		t.Fatalf("unexpected client times: %+v", client)
+	}
+	if _, _, err := WriteSession(dir); err != nil {
+		t.Fatalf("clients-only session should still write: %v", err)
+	}
+}
+
 func TestAggregateSessionWithTowers(t *testing.T) {
 	dir := t.TempDir()
 	type sample struct {

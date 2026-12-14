@@ -38,21 +38,23 @@ type Options struct {
 
 // Result describes one imported file or archive entry.
 type Result struct {
-	File             string   `json:"file"`
-	Entry            string   `json:"entry,omitempty"`
-	Format           string   `json:"format,omitempty"`
-	SessionID        string   `json:"session_id,omitempty"`
-	SessionDir       string   `json:"session_dir,omitempty"`
-	WiFiObservations int64    `json:"wifi_observations,omitempty"`
-	WiFiAccessPoints int64    `json:"wifi_access_points,omitempty"`
-	CellObservations int64    `json:"cell_observations,omitempty"`
-	CellTowers       int64    `json:"cell_towers,omitempty"`
-	GPSRecords       int64    `json:"gps_records,omitempty"`
-	Fingerprints     int64    `json:"fingerprints,omitempty"`
-	Skipped          int64    `json:"skipped,omitempty"`
-	SkippedReason    string   `json:"skipped_reason,omitempty"`
-	Warnings         []string `json:"warnings,omitempty"`
-	Error            string   `json:"error,omitempty"`
+	File               string   `json:"file"`
+	Entry              string   `json:"entry,omitempty"`
+	Format             string   `json:"format,omitempty"`
+	SessionID          string   `json:"session_id,omitempty"`
+	SessionDir         string   `json:"session_dir,omitempty"`
+	WiFiObservations   int64    `json:"wifi_observations,omitempty"`
+	WiFiAccessPoints   int64    `json:"wifi_access_points,omitempty"`
+	CellObservations   int64    `json:"cell_observations,omitempty"`
+	CellTowers         int64    `json:"cell_towers,omitempty"`
+	ClientObservations int64    `json:"client_observations,omitempty"`
+	ClientStations     int64    `json:"client_stations,omitempty"`
+	GPSRecords         int64    `json:"gps_records,omitempty"`
+	Fingerprints       int64    `json:"fingerprints,omitempty"`
+	Skipped            int64    `json:"skipped,omitempty"`
+	SkippedReason      string   `json:"skipped_reason,omitempty"`
+	Warnings           []string `json:"warnings,omitempty"`
+	Error              string   `json:"error,omitempty"`
 }
 
 // Import auto-detects a .zip, .jsonl, or .csv input and imports it. A zip
@@ -250,6 +252,7 @@ func importAndroid(ctx context.Context, path, entry string, opts Options) Result
 func applyAndroidSummary(result *Result, summary androidimport.Summary) {
 	result.WiFiObservations = summary.APRecords
 	result.CellObservations = summary.CellRecords
+	result.ClientObservations = summary.ClientRecords
 	result.GPSRecords = summary.GPSRecords
 	result.Skipped = summary.SkippedLines
 	result.Warnings = summary.Warnings
@@ -345,6 +348,7 @@ func finalize(ctx context.Context, dataRoot, sessionDir string, result *Result) 
 	}
 	result.WiFiAccessPoints = int64(len(aggregated.APs))
 	result.CellTowers = int64(len(aggregated.Cells))
+	result.ClientStations = int64(len(aggregated.Clients))
 	count, err := positioning.AddSessionFingerprints(store.New(dataRoot).Root, sessionDir)
 	if err != nil {
 		result.Error = "add fingerprints: " + err.Error()

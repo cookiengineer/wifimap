@@ -4,9 +4,14 @@ SUDO         ?= sudo
 BUILD_DIR    := build
 E2E_DIR      := e2e-tests
 E2E_TIMEOUT  ?= 20m
+E2E_TEST_RUN ?= .
 WIFIMAPCTL   := $(abspath $(BUILD_DIR)/wifimapctl)
 E2E_ARTIFACTS:= $(abspath $(BUILD_DIR)/e2e-artifacts)
 NONROOT_ARTIFACTS := $(abspath $(BUILD_DIR)/e2e-nonroot-artifacts)
+KISMET_BASE_IFACE ?= $(WIFIMAP_E2E_KISMET_BASE_IFACE)
+KISMET_IFACE ?= $(WIFIMAP_E2E_KISMET_IFACE)
+KISMET_DURATION ?= $(WIFIMAP_E2E_KISMET_DURATION)
+KISMET_REQUIRE_CLIENTS ?= $(WIFIMAP_E2E_KISMET_REQUIRE_CLIENTS)
 SUDO_USER    ?= $(shell logname 2>/dev/null || echo $(USER))
 SUDO_UID     ?= $(shell id -u $(SUDO_USER) 2>/dev/null)
 SUDO_GID     ?= $(shell id -g $(SUDO_USER) 2>/dev/null)
@@ -16,7 +21,7 @@ TOOLCHAIN    := toolchain
 CITIES_INPUT ?=
 CITIES_OUTPUT ?= source/assets/cities-europe.json
 
-.PHONY: all build wifimap mapspike import-tool generate-cities kml-fixtures kml-seed cache-migrate cache-points seed-wigle test e2e e2e-build e2e-iw e2e-nmcli e2e-kismet e2e-clean logs clean help
+.PHONY: all build wifimap mapspike import-tool generate-cities kml-fixtures kml-seed cache-migrate cache-points seed-wigle test e2e e2e-build e2e-iw e2e-nmcli e2e-kismet e2e-kismet-clean e2e-clean logs clean help
 
 all: build
 
@@ -36,6 +41,8 @@ help:
 	@echo "  make e2e         run the privileged Wi-Fi/GPS e2e suite as root"
 	@echo "  make e2e-iw      run only iw hardware tests"
 	@echo "  make e2e-nmcli   run only NetworkManager hardware tests"
+	@echo "  make e2e-kismet  run the Kismet monitor-mode capture test"
+	@echo "  make e2e-kismet-clean remove a leftover Kismet monitor interface"
 	@echo "  make e2e-clean   restore the known-safe Wi-Fi interface state"
 	@echo "  make logs        show the latest e2e log"
 	@echo "  make clean       remove build artifacts"
@@ -93,7 +100,7 @@ test: build
 		WIFIMAPCTL="$(WIFIMAPCTL)" \
 		WIFIMAP_E2E_ARTIFACTS="$(NONROOT_ARTIFACTS)" \
 		WIFIMAP_E2E_DIR="$(abspath $(E2E_DIR))" \
-		$(GO) test -tags e2e -run '^TestWigleImport$$' -count=1 -v .
+		$(GO) test -tags e2e -run '^(TestWigleImport|TestKismetFixture)$$' -count=1 -v .
 
 e2e-build: build
 	cd $(E2E_DIR) && $(GO) test -tags e2e -c -o ../$(BUILD_DIR)/e2e.test .
@@ -110,7 +117,11 @@ e2e: e2e-build
 		WIFIMAP_E2E_BACKENDS="$(WIFIMAP_E2E_BACKENDS)" \
 		WIFIMAP_E2E_ALLOW_EMPTY="$(WIFIMAP_E2E_ALLOW_EMPTY)" \
 		WIFIMAP_E2E_KISMET="$(WIFIMAP_E2E_KISMET)" \
-		./$(BUILD_DIR)/e2e.test -test.v -test.timeout $(E2E_TIMEOUT) \
+		WIFIMAP_E2E_KISMET_BASE_IFACE="$(KISMET_BASE_IFACE)" \
+		WIFIMAP_E2E_KISMET_IFACE="$(KISMET_IFACE)" \
+		WIFIMAP_E2E_KISMET_DURATION="$(KISMET_DURATION)" \
+		WIFIMAP_E2E_KISMET_REQUIRE_CLIENTS="$(KISMET_REQUIRE_CLIENTS)" \
+		./$(BUILD_DIR)/e2e.test -test.v -test.timeout $(E2E_TIMEOUT) -test.run '$(E2E_TEST_RUN)' \
 		2>&1 | tee $(BUILD_DIR)/e2e.log; \
 	status=$$?; \
 	if [ -n "$(SUDO_UID)" ] && [ -n "$(SUDO_GID)" ]; then \
@@ -126,16 +137,39 @@ e2e-nmcli:
 	$(MAKE) e2e WIFIMAP_E2E_BACKENDS=nmcli
 
 e2e-kismet:
-	$(MAKE) e2e WIFIMAP_E2E_KISMET=1
+	$(MAKE) e2e \
+		WIFIMAP_E2E_KISMET=1 \
+		E2E_TEST_RUN='^(TestPreflight|TestKismet.*)$$' \
+		KISMET_BASE_IFACE='$(KISMET_BASE_IFACE)' \
+		KISMET_IFACE='$(KISMET_IFACE)' \
+		KISMET_DURATION='$(KISMET_DURATION)' \
+		KISMET_REQUIRE_CLIENTS='$(KISMET_REQUIRE_CLIENTS)'
+
+e2e-kismet-clean:
+	@mon='$(KISMET_IFACE)'; base='$(KISMET_BASE_IFACE)'; \
+	if [ -z "$$mon" ] && [ -n "$$base" ]; then mon="$${base}mon"; fi; \
+	if [ -n "$$mon" ] && iw dev "$$mon" info >/dev/null 2>&1; then \
+		echo "removing monitor interface $$mon"; \
+		$(SUDO) ip link set "$$mon" down || true; \
+		$(SUDO) iw dev "$$mon" del || true; \
+	fi; \
+	if [ -n "$$base" ]; then \
+		$(SUDO) nmcli device set "$$base" managed yes || true; \
+		$(SUDO) nmcli device set "$$base" autoconnect yes || true; \
+	fi; \
+	systemctl is-active NetworkManager
 
 e2e-clean:
-	@iface=$$(iw dev 2>/dev/null | awk '/Interface / {print $$2; exit}'); \
-	if [ -z "$$iface" ]; then echo "no wireless interface found"; exit 1; fi; \
-	echo "restoring known-safe state for $$iface"; \
-	$(SUDO) ip link set "$$iface" down || true; \
-	$(SUDO) nmcli radio wifi off || true; \
-	$(SUDO) nmcli device set "$$iface" managed yes || true; \
-	$(SUDO) nmcli device set "$$iface" autoconnect yes || true; \
+	@monitor_ifaces="$$(iw dev 2>/dev/null | awk '/Interface / {print $$2}' | grep 'mon$$' || true)"; \
+	for mon in $$monitor_ifaces; do \
+		echo "removing leftover monitor interface $$mon"; \
+		$(SUDO) ip link set "$$mon" down || true; \
+		$(SUDO) iw dev "$$mon" del || true; \
+		base="$${mon%mon}"; \
+		$(SUDO) nmcli device set "$$base" managed yes || true; \
+		$(SUDO) nmcli device set "$$base" autoconnect yes || true; \
+	done; \
+	$(SUDO) nmcli radio wifi on || true; \
 	systemctl is-active NetworkManager
 
 logs:

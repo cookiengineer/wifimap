@@ -51,6 +51,10 @@ var fieldList = []string{
 	"kismet.device.base.signal",
 	"kismet.device.base.location",
 	"kismet.device.base.cell",
+	"dot11.device.last_bssid",
+	"dot11.device.num_probed_ssids",
+	"dot11.device.probed_ssid_map",
+	"dot11.device.associated_client_map",
 }
 
 // New creates a Kismet backend.
@@ -138,6 +142,14 @@ func (b *Backend) ScanAll(ctx context.Context) (model.ScanResult, error) {
 			key = mac
 		}
 		if strings.Contains(typeLower, "client") && !strings.Contains(typeLower, "ap") {
+			client, ok := b.clientObservation(flat, key, mac, typeName, now)
+			if !ok {
+				continue
+			}
+			result.Clients = append(result.Clients, client)
+			if last := int64(getNumber(flat, "kismet.device.base.last_time")); last > b.lastTime {
+				b.lastTime = last
+			}
 			continue
 		}
 
@@ -196,7 +208,138 @@ func (b *Backend) ScanAll(ctx context.Context) (model.ScanResult, error) {
 
 	sort.Slice(result.APs, func(i, j int) bool { return result.APs[i].BSSID < result.APs[j].BSSID })
 	sort.Slice(result.Cells, func(i, j int) bool { return result.Cells[i].CellKey < result.Cells[j].CellKey })
+	sort.Slice(result.Clients, func(i, j int) bool { return result.Clients[i].MAC < result.Clients[j].MAC })
 	return result, nil
+}
+
+// clientObservation converts one Kismet client device into a wifimap client
+// sighting. Kismet reports clients as normal devices with type "Wi-Fi Client"
+// and exposes the last associated BSSID and probed SSIDs through dot11.device.
+func (b *Backend) clientObservation(
+	flat map[string]any,
+	key string,
+	mac string,
+	typeName string,
+	now int64,
+) (model.ClientObservation, bool) {
+	lastTime := int64(getNumber(flat, "kismet.device.base.last_time"))
+	if lastTime == 0 {
+		lastTime = now
+	}
+	if previous, ok := b.seen[key]; ok && lastTime <= previous {
+		return model.ClientObservation{}, false
+	}
+	b.seen[key] = lastTime
+
+	channel := int(getNumber(flat, "kismet.device.base.channel"))
+	freq := int(getNumber(flat, "kismet.device.base.frequency"))
+	if freq == 0 && channel > 0 {
+		freq = frequencyFromChannel(channel)
+	}
+	if channel == 0 && freq > 0 {
+		channel = channelFromFrequency(freq)
+	}
+
+	var rssi *int
+	if value, ok := findNumberSuffix(flat, ".last_signal"); ok {
+		valueInt := int(value)
+		rssi = &valueInt
+	}
+
+	bssid := strings.ToLower(strings.TrimSpace(firstNonEmpty(
+		getString(flat, "dot11.device.last_bssid"),
+		getString(flat, "dot11.device.associated_bssid"),
+		getStringSuffix(flat, ".dot11.device.last_bssid"),
+		getStringSuffix(flat, "/dot11/device/last_bssid"),
+	)))
+	if !looksLikeMAC(bssid) {
+		bssid = ""
+	}
+
+	probed := collectStringSuffix(flat,
+		".dot11.probedssid.ssid",
+		".probedssid.ssid",
+		"/dot11/probedssid/ssid",
+		".probedssid/ssid",
+	)
+	ssid := ""
+	if len(probed) > 0 {
+		ssid = probed[0]
+	} else {
+		name := strings.TrimSpace(getString(flat, "kismet.device.base.name"))
+		if name != "" && !strings.EqualFold(name, "Wi-Fi Client") && !strings.EqualFold(name, typeName) {
+			ssid = name
+		}
+	}
+
+	seenMS := (now - lastTime) * 1000
+	if seenMS < 0 {
+		seenMS = 0
+	}
+	return model.ClientObservation{
+		MAC:          mac,
+		BSSID:        bssid,
+		SSID:         ssid,
+		ProbedSSIDs:  probed,
+		Channel:      channel,
+		FrequencyMHz: freq,
+		RSSIDBM:      rssi,
+		Randomized:   isLocallyAdministered(mac),
+		SeenMS:       seenMS,
+		Type:         "WIFI_CLIENT",
+		ImportMeta: map[string]string{
+			"kismet_key":       key,
+			"kismet_type":      typeName,
+			"kismet_last_time": strconv.FormatInt(lastTime, 10),
+		},
+	}, true
+}
+
+// collectStringSuffix finds all string values below keys that end with one of
+// the supplied suffixes. Kismet's probed-SSID map is nested and its exact keys
+// differ between versions, so suffix matching keeps the parser tolerant.
+func collectStringSuffix(flat map[string]any, suffixes ...string) []string {
+	seen := map[string]bool{}
+	var result []string
+	for key, value := range flat {
+		matched := false
+		for _, suffix := range suffixes {
+			if strings.HasSuffix(key, suffix) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+		text, ok := value.(string)
+		if !ok {
+			continue
+		}
+		text = strings.TrimSpace(text)
+		if text == "" || seen[text] {
+			continue
+		}
+		seen[text] = true
+		result = append(result, text)
+	}
+	sort.Strings(result)
+	return result
+}
+
+// isLocallyAdministered reports whether a MAC uses the locally administered
+// bit. Android and modern client stacks use these addresses for MAC
+// randomisation, so they are useful as a privacy hint but not a stable ID.
+func isLocallyAdministered(mac string) bool {
+	parts := strings.Split(mac, ":")
+	if len(parts) < 1 || len(parts[0]) != 2 {
+		return false
+	}
+	first, err := strconv.ParseUint(parts[0], 16, 8)
+	if err != nil {
+		return false
+	}
+	return first&0x02 != 0
 }
 
 func (b *Backend) cellObservation(

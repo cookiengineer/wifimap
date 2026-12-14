@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"wifimap/cellmatch"
@@ -46,6 +47,23 @@ type APSummary struct {
 	Best         *Best     `json:"best,omitempty"`
 }
 
+// ClientSummary is the derived record for one Wi-Fi station MAC.
+//
+// Clients move, so this deliberately keeps only sighting metadata and the
+// strongest observed position. It does not calculate a fixed-device estimate
+// the way APSummary does.
+type ClientSummary struct {
+	MAC          string   `json:"mac"`
+	BSSID        string   `json:"bssid,omitempty"`
+	SSID         string   `json:"ssid,omitempty"`
+	ProbedSSIDs  []string `json:"probed_ssids,omitempty"`
+	Randomized   bool     `json:"randomized,omitempty"`
+	Observations int64    `json:"observations"`
+	FirstSeen    string   `json:"first_seen,omitempty"`
+	LastSeen     string   `json:"last_seen,omitempty"`
+	Best         *Best    `json:"best,omitempty"`
+}
+
 // CellSummary is the derived record for one cell key.
 type CellSummary struct {
 	CellKey      string    `json:"cell_key"`
@@ -73,6 +91,7 @@ type Result struct {
 	GeneratedAt string           `json:"generated_at"`
 	APs         []APSummary      `json:"aps"`
 	Cells       []CellSummary    `json:"cells,omitempty"`
+	Clients     []ClientSummary  `json:"clients,omitempty"`
 	CellSites   []cellmatch.Site `json:"cell_sites,omitempty"`
 	CellLinks   []cellmatch.Link `json:"cell_links,omitempty"`
 }
@@ -103,6 +122,12 @@ type cellState struct {
 	sumEPH       float64
 }
 
+type clientState struct {
+	summary      ClientSummary
+	observations int64
+	probed       map[string]bool
+}
+
 // AggregateSession reads scans.jsonl from a session directory and writes
 // wifi.json next to it.
 func AggregateSession(sessionDir string) (*Result, error) {
@@ -121,6 +146,7 @@ func AggregateSessionWithTowers(sessionDir string, towers []osmtowers.Tower) (*R
 
 	states := map[string]*apState{}
 	cellStates := map[string]*cellState{}
+	clientStates := map[string]*clientState{}
 	cellSamples := make([]cellmatch.Observation, 0)
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 64*1024), 8*1024*1024)
@@ -280,6 +306,56 @@ func AggregateSessionWithTowers(sessionDir string, towers []osmtowers.Tower) (*R
 				state.summary.Best = &Best{RSSIDBM: signal, Lat: lat, Lon: lon}
 			}
 		}
+		for _, obs := range batch.Clients {
+			mac := strings.ToLower(strings.TrimSpace(obs.MAC))
+			if mac == "" {
+				continue
+			}
+			state := clientStates[mac]
+			if state == nil {
+				state = &clientState{
+					summary: ClientSummary{
+						MAC:        mac,
+						BSSID:      strings.ToLower(obs.BSSID),
+						SSID:       obs.SSID,
+						Randomized: obs.Randomized,
+					},
+					probed: map[string]bool{},
+				}
+				clientStates[mac] = state
+			}
+			if obs.BSSID != "" {
+				state.summary.BSSID = strings.ToLower(obs.BSSID)
+			}
+			if obs.SSID != "" {
+				state.summary.SSID = obs.SSID
+			}
+			for _, ssid := range obs.ProbedSSIDs {
+				if ssid != "" {
+					state.probed[ssid] = true
+				}
+			}
+			state.observations++
+			if batch.TS != "" {
+				if state.summary.FirstSeen == "" || batch.TS < state.summary.FirstSeen {
+					state.summary.FirstSeen = batch.TS
+				}
+				if state.summary.LastSeen == "" || batch.TS > state.summary.LastSeen {
+					state.summary.LastSeen = batch.TS
+				}
+			}
+			if batch.Fix == nil || obs.RSSIDBM == nil {
+				continue
+			}
+			lat := batch.Fix.Lat
+			lon := batch.Fix.Lon
+			if lat < -90 || lat > 90 || lon < -180 || lon > 180 {
+				continue
+			}
+			if state.summary.Best == nil || *obs.RSSIDBM > state.summary.Best.RSSIDBM {
+				state.summary.Best = &Best{RSSIDBM: *obs.RSSIDBM, Lat: lat, Lon: lon}
+			}
+		}
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, err
@@ -314,6 +390,15 @@ func AggregateSessionWithTowers(sessionDir string, towers []osmtowers.Tower) (*R
 		result.APs = append(result.APs, state.summary)
 	}
 	sort.Slice(result.APs, func(i, j int) bool { return result.APs[i].BSSID < result.APs[j].BSSID })
+	for _, state := range clientStates {
+		state.summary.Observations = state.observations
+		for ssid := range state.probed {
+			state.summary.ProbedSSIDs = append(state.summary.ProbedSSIDs, ssid)
+		}
+		sort.Strings(state.summary.ProbedSSIDs)
+		result.Clients = append(result.Clients, state.summary)
+	}
+	sort.Slice(result.Clients, func(i, j int) bool { return result.Clients[i].MAC < result.Clients[j].MAC })
 	for _, state := range cellStates {
 		state.summary.Observations = state.observations
 		state.summary.SiteKey = cellmatch.SiteKeyFromParts(
@@ -386,7 +471,7 @@ func WriteSessionWithTowers(sessionDir string, towers []osmtowers.Tower) (*Resul
 	if err != nil {
 		return nil, "", err
 	}
-	if len(result.APs) == 0 && len(result.Cells) == 0 {
+	if len(result.APs) == 0 && len(result.Cells) == 0 && len(result.Clients) == 0 {
 		return result, "", errors.New("session contains no observations")
 	}
 	data, err := json.MarshalIndent(result, "", "\t")

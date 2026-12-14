@@ -349,7 +349,8 @@ func cmdScan(args []string) int {
 	} else {
 		fmt.Printf("session: %s\n", summary.SessionID)
 		fmt.Printf("directory: %s\n", summary.SessionDir)
-		fmt.Printf("scans: %d, observations: %d, fixes: %d\n", stats.Scans, stats.Observations, stats.Fixes)
+		fmt.Printf("scans: %d, observations: %d, cells: %d, clients: %d, fixes: %d\n",
+			stats.Scans, stats.Observations, stats.CellObservations, stats.ClientObservations, stats.Fixes)
 		if area != "" {
 			fmt.Printf("area: %s, points: %s (%d)\n", area, filepath.Base(pointsResolved), pointsCount)
 		}
@@ -840,16 +841,17 @@ func cmdAggregate(args []string) int {
 	}
 	if *jsonOut {
 		_ = json.NewEncoder(os.Stdout).Encode(struct {
-			Path  string            `json:"path"`
-			APs   int               `json:"aps"`
-			Cells int               `json:"cells"`
-			Sites int               `json:"cell_sites,omitempty"`
-			Data  *aggregate.Result `json:"data"`
-		}{Path: path, APs: len(result.APs), Cells: len(result.Cells), Sites: len(result.CellSites), Data: result})
+			Path    string            `json:"path"`
+			APs     int               `json:"aps"`
+			Cells   int               `json:"cells"`
+			Clients int               `json:"clients"`
+			Sites   int               `json:"cell_sites,omitempty"`
+			Data    *aggregate.Result `json:"data"`
+		}{Path: path, APs: len(result.APs), Cells: len(result.Cells), Clients: len(result.Clients), Sites: len(result.CellSites), Data: result})
 		return 0
 	}
-	fmt.Printf("wrote %s (%d access points, %d cells, %d cell sites)\n",
-		path, len(result.APs), len(result.Cells), len(result.CellSites))
+	fmt.Printf("wrote %s (%d access points, %d cells, %d clients, %d cell sites)\n",
+		path, len(result.APs), len(result.Cells), len(result.Clients), len(result.CellSites))
 	return 0
 }
 

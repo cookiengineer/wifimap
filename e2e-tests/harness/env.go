@@ -123,28 +123,7 @@ func DefaultRouteInterface(ctx context.Context, art *Artifacts) string {
 
 // AdapterModes returns the supported interface modes reported by `iw list`.
 func AdapterModes(ctx context.Context, art *Artifacts, iface string) []string {
-	out := CommandText(ctx, art, "iw", "list")
-	var modes []string
-	inModes := false
-	for _, line := range strings.Split(out, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.Contains(trimmed, "Supported interface modes:") {
-			inModes = true
-			continue
-		}
-		if inModes {
-			if strings.HasPrefix(trimmed, "Band ") || strings.HasPrefix(trimmed, "Software interface modes") {
-				break
-			}
-			if strings.HasPrefix(trimmed, "*") {
-				mode := strings.TrimSpace(strings.TrimPrefix(trimmed, "*"))
-				if mode != "" {
-					modes = append(modes, mode)
-				}
-			}
-		}
-	}
-	return modes
+	return parseAdapterModes(CommandText(ctx, art, "iw", "list"))
 }
 
 // DriverName returns the kernel driver for an interface.

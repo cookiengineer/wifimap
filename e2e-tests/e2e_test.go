@@ -7,8 +7,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -315,7 +317,80 @@ func TestNMCliScan(t *testing.T) {
 	})
 }
 
-func TestKismetLive(t *testing.T) {
+func TestKismetFixture(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	fixture := fixturePath(t, "kismet-clients.json")
+	data, err := os.ReadFile(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(data)
+	}))
+	defer server.Close()
+
+	dataDir := t.TempDir()
+	result := runCLI(ctx, t, "", "scan",
+		"--backend", "kismet",
+		"--kismet", server.URL,
+		"--gps", "mock",
+		"--lat", "52.52",
+		"--lon", "13.405",
+		"--once",
+		"--data", dataDir,
+		"--name", "e2e-kismet-fixture",
+		"--json",
+	)
+	_ = art.Write("kismet-fixture-scan.stdout.json", []byte(result.Stdout))
+	_ = art.Write("kismet-fixture-scan.stderr.txt", []byte(result.Stderr))
+	if result.ExitCode != 0 {
+		t.Fatalf("wifimapctl kismet fixture scan failed (%d): %s", result.ExitCode, strings.TrimSpace(result.Stderr))
+	}
+	summary := parseScanSummary(t, result.Stdout)
+	if summary.Stats.Observations != 1 {
+		t.Fatalf("AP observations = %d, want 1: %+v", summary.Stats.Observations, summary.Stats)
+	}
+	if summary.Stats.ClientObservations != 2 || summary.Stats.Clients != 1 {
+		t.Fatalf("client stats = %+v, want 2 observations in 1 batch", summary.Stats)
+	}
+
+	scans := readScans(t, summary.SessionDir)
+	if len(scans) != 1 || scans[0].Origin != model.OriginKismet {
+		t.Fatalf("unexpected scan batches: %+v", scans)
+	}
+	if len(scans[0].Clients) != 2 {
+		t.Fatalf("scan batch has %d clients, want 2", len(scans[0].Clients))
+	}
+
+	agg := runCLI(ctx, t, "", "aggregate", summary.SessionDir, "--data", dataDir, "--json")
+	_ = art.Write("kismet-fixture-aggregate.stdout.json", []byte(agg.Stdout))
+	if agg.ExitCode != 0 {
+		t.Fatalf("aggregate failed (%d): %s", agg.ExitCode, strings.TrimSpace(agg.Stderr))
+	}
+	var aggregateResult struct {
+		Path    string `json:"path"`
+		APs     int    `json:"aps"`
+		Clients int    `json:"clients"`
+	}
+	if err := json.Unmarshal([]byte(agg.Stdout), &aggregateResult); err != nil {
+		t.Fatalf("decode aggregate summary: %v: %s", err, agg.Stdout)
+	}
+	if aggregateResult.APs != 1 || aggregateResult.Clients != 2 || aggregateResult.Path == "" {
+		t.Fatalf("unexpected aggregate result: %s", agg.Stdout)
+	}
+	art.Result("TestKismetFixture", "pass", map[string]any{
+		"session_id":          summary.SessionID,
+		"ap_observations":     summary.Stats.Observations,
+		"client_observations": summary.Stats.ClientObservations,
+		"aggregated_aps":      aggregateResult.APs,
+		"aggregated_clients":  aggregateResult.Clients,
+	})
+}
+
+func TestKismetMonitorCapture(t *testing.T) {
 	if os.Getenv("WIFIMAP_E2E_KISMET") != "1" {
 		t.Skip("set WIFIMAP_E2E_KISMET=1 or run make e2e-kismet")
 	}
@@ -324,77 +399,72 @@ func TestKismetLive(t *testing.T) {
 	if kismet == "" {
 		t.Skip("kismet not installed")
 	}
+	if commandPath("iw") == "" || commandPath("ip") == "" {
+		t.Skip("iw and ip are required for monitor mode")
+	}
+
+	base, monitorName, err := resolveKismetInterfaces(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if base == e.LANIface || monitorName == e.LANIface {
+		t.Fatalf("refusing to use LAN interface %s for monitor mode", e.LANIface)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	defer cancel()
+
+	if routeIface := harness.DefaultRouteInterface(ctx, art); routeIface == base || routeIface == monitorName {
+		t.Fatalf("refusing to monitor the default-route interface %s", routeIface)
+	}
+	modeIface := base
+	if strings.EqualFold(harness.InterfaceType(ctx, art, monitorName), "monitor") {
+		modeIface = monitorName
+	}
+	if modes := harness.AdapterModesFor(ctx, art, modeIface); len(modes) > 0 && !contains(modes, "monitor") {
+		t.Fatalf("adapter %s does not advertise monitor mode: %v", modeIface, modes)
+	}
+
 	if !portAvailable("127.0.0.1:2501") {
 		t.Skip("Kismet API port 2501 is already in use")
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
-	defer cancel()
-	snapshot, err := harness.SnapshotState(ctx, art, e.WifiIface)
+	baseline := captureNetworkBaseline(t, ctx, e)
+	monitor, err := harness.EnsureMonitorInterface(ctx, art, base, monitorName)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("monitor setup: %v", err)
 	}
 	defer func() {
-		ensureManagedMode(t, e.WifiIface)
-		restoreAndVerify(t, ctx, snapshot, e)
+		if err := monitor.Remove(context.Background(), art); err != nil {
+			t.Errorf("remove monitor interface: %v", err)
+		}
 	}()
-	if err := snapshot.PrepareIW(ctx, art); err != nil {
-		t.Fatalf("prepare iw for Kismet: %v", err)
+	runtime := startKismet(t, kismet, monitor.Name)
+	defer runtime.Stop(t)
+
+	if err := waitHTTPAuth(ctx, runtime.URL()+"/system/status.json", runtime.User, runtime.Pass, 30*time.Second); err != nil {
+		t.Fatalf("Kismet API did not become ready: %v\n%s", err, runtime.Output.String())
 	}
-
-	home := t.TempDir()
-	logPrefix := t.TempDir()
-	const kismetUser = "wifimap-e2e"
-	const kismetPass = "wifimap-e2e"
-
-	baseConfig, err := os.ReadFile("/etc/kismet/kismet.conf")
+	aps, clients, err := waitKismetDevices(ctx, runtime, 45*time.Second, os.Getenv("WIFIMAP_E2E_ALLOW_EMPTY") != "1")
 	if err != nil {
-		t.Fatalf("read Kismet base config: %v", err)
+		t.Fatalf("wait for Kismet devices: %v\n%s", err, runtime.Output.String())
 	}
-	configPath := filepath.Join(home, "kismet.conf")
-	config := string(baseConfig) +
-		"\nhttpd_username=" + kismetUser +
-		"\nhttpd_password=" + kismetPass +
-		"\nhttpd_bind_address=127.0.0.1\n"
-	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	art.Logf("Kismet sees %d APs and %d clients on %s", aps, clients, monitor.Name)
 
-	var output strings.Builder
-	cmd := exec.Command(kismet,
-		"-c", e.WifiIface+":name=e2e",
-		"-f", configPath,
-		"--no-ncurses-wrapper",
-		"--no-console-wrapper",
-		"--homedir", home,
-		"-n",
-		"-p", logPrefix,
-	)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Stdout = &output
-	cmd.Stderr = &output
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start Kismet: %v", err)
-	}
-	defer func() {
-		stopProcessGroup(cmd)
-		_ = art.Write("kismet.log", []byte(output.String()))
-	}()
-
-	if err := waitHTTPAuth(ctx, "http://127.0.0.1:2501/system/status.json", kismetUser, kismetPass, 20*time.Second); err != nil {
-		t.Fatalf("Kismet API did not become ready: %v\n%s", err, output.String())
-	}
-
+	networkWatch := watchNetwork(ctx, e)
 	dataDir := t.TempDir()
+	duration := os.Getenv("WIFIMAP_E2E_KISMET_DURATION")
+	if strings.TrimSpace(duration) == "" {
+		duration = "20s"
+	}
 	result := runCLI(ctx, t, "", "scan",
 		"--backend", "kismet",
-		"--kismet", "http://127.0.0.1:2501",
-		"--kismet-user", kismetUser,
-		"--kismet-pass", kismetPass,
+		"--kismet", runtime.URL(),
+		"--kismet-user", runtime.User,
+		"--kismet-pass", runtime.Pass,
 		"--gps", "mock",
 		"--lat", "52.52",
 		"--lon", "13.405",
-		"--duration", "15s",
+		"--duration", duration,
 		"--interval", "3s",
 		"--data", dataDir,
 		"--name", "e2e-kismet",
@@ -402,6 +472,9 @@ func TestKismetLive(t *testing.T) {
 	)
 	_ = art.Write("kismet-scan.stdout.json", []byte(result.Stdout))
 	_ = art.Write("kismet-scan.stderr.txt", []byte(result.Stderr))
+	if err := networkWatch.Stop(); err != nil {
+		t.Fatalf("network was disrupted during capture: %v", err)
+	}
 	if result.ExitCode != 0 {
 		t.Fatalf("wifimapctl kismet scan failed (%d): %s", result.ExitCode, strings.TrimSpace(result.Stderr))
 	}
@@ -414,23 +487,388 @@ func TestKismetLive(t *testing.T) {
 	}
 	scans := readScans(t, summary.SessionDir)
 	withRSSI := 0
+	withClients := 0
 	for _, batch := range scans {
 		if batch.Origin != model.OriginKismet {
 			t.Fatalf("batch origin = %q, want kismet", batch.Origin)
 		}
+		seenAPs := map[string]bool{}
 		for _, ap := range batch.APs {
+			if ap.BSSID == "" {
+				t.Fatal("empty AP BSSID")
+			}
+			if seenAPs[ap.BSSID] {
+				t.Fatalf("duplicate AP %s in one batch", ap.BSSID)
+			}
+			seenAPs[ap.BSSID] = true
 			if ap.RSSIDBM != nil {
 				withRSSI++
 			}
 		}
+		for _, client := range batch.Clients {
+			if client.MAC == "" {
+				t.Fatal("empty client MAC")
+			}
+			withClients++
+		}
 	}
-	art.Result("TestKismetLive", "pass", map[string]any{
-		"session_id":   summary.SessionID,
-		"scans":        summary.Stats.Scans,
-		"observations": summary.Stats.Observations,
-		"with_rssi":    withRSSI,
-		"interface":    e.WifiIface,
+	if withRSSI == 0 {
+		t.Fatal("Kismet scan produced no dBm RSSI values")
+	}
+	if os.Getenv("WIFIMAP_E2E_KISMET_REQUIRE_CLIENTS") == "1" && withClients == 0 {
+		t.Fatalf("Kismet scan produced no clients (summary: %+v)", summary.Stats)
+	}
+
+	agg := runCLI(ctx, t, "", "aggregate", summary.SessionDir, "--data", dataDir, "--json")
+	_ = art.Write("kismet-aggregate.stdout.json", []byte(agg.Stdout))
+	if agg.ExitCode != 0 {
+		t.Fatalf("aggregate failed (%d): %s", agg.ExitCode, strings.TrimSpace(agg.Stderr))
+	}
+	var aggregateResult struct {
+		Path    string `json:"path"`
+		APs     int    `json:"aps"`
+		Clients int    `json:"clients"`
+	}
+	if err := json.Unmarshal([]byte(agg.Stdout), &aggregateResult); err != nil {
+		t.Fatalf("decode aggregate summary: %v: %s", err, agg.Stdout)
+	}
+	if aggregateResult.APs == 0 || aggregateResult.Path == "" {
+		t.Fatalf("unexpected aggregate result: %s", agg.Stdout)
+	}
+	if os.Getenv("WIFIMAP_E2E_KISMET_REQUIRE_CLIENTS") == "1" && aggregateResult.Clients == 0 {
+		t.Fatalf("aggregate contains no clients: %s", agg.Stdout)
+	}
+
+	runtime.Stop(t)
+	if err := monitor.Remove(context.Background(), art); err != nil {
+		t.Fatalf("remove monitor interface: %v", err)
+	}
+	logFiles := kismetCaptureFiles(t, runtime.LogDir, runtime.Home)
+	if len(logFiles) == 0 {
+		t.Fatalf("Kismet produced no capture log in %s or %s", runtime.LogDir, runtime.Home)
+	}
+	var captureInfo []map[string]any
+	var captureNames []string
+	for _, path := range logFiles {
+		info, err := os.Stat(path)
+		if err != nil {
+			continue
+		}
+		captureNames = append(captureNames, filepath.Base(path))
+		captureInfo = append(captureInfo, map[string]any{
+			"name": filepath.Base(path),
+			"size": info.Size(),
+		})
+	}
+	_ = art.WriteJSON("kismet-capture.json", captureInfo)
+	verifyNetworkBaseline(t, ctx, e, baseline)
+
+	art.Result("TestKismetMonitorCapture", "pass", map[string]any{
+		"session_id":          summary.SessionID,
+		"scans":               summary.Stats.Scans,
+		"observations":        summary.Stats.Observations,
+		"client_observations": summary.Stats.ClientObservations,
+		"with_rssi":           withRSSI,
+		"with_clients":        withClients,
+		"aggregated_aps":      aggregateResult.APs,
+		"aggregated_clients":  aggregateResult.Clients,
+		"base_interface":      base,
+		"monitor_interface":   monitor.Name,
+		"monitor_created":     monitor.Created,
+		"monitor_was_up":      monitor.WasUp,
+		"kismet_logs":         captureNames,
 	})
+}
+
+func resolveKismetInterfaces(e *harness.Environment) (string, string, error) {
+	base := strings.TrimSpace(os.Getenv("WIFIMAP_E2E_KISMET_BASE_IFACE"))
+	monitor := strings.TrimSpace(os.Getenv("WIFIMAP_E2E_KISMET_IFACE"))
+	if base == "" {
+		base = strings.TrimSpace(os.Getenv("WIFIMAP_E2E_WIFI_IFACE"))
+	}
+	if base == "" && e != nil {
+		base = e.WifiIface
+	}
+	if base == "" {
+		return "", "", fmt.Errorf("no Kismet base interface; set WIFIMAP_E2E_KISMET_BASE_IFACE")
+	}
+	if monitor == "" && strings.HasSuffix(base, "mon") {
+		base = strings.TrimSuffix(base, "mon")
+	}
+	return harness.ResolveMonitorInterface(base, monitor)
+}
+
+type kismetRuntime struct {
+	cmd    *exec.Cmd
+	port   int
+	User   string
+	Pass   string
+	Home   string
+	LogDir string
+	Output *strings.Builder
+}
+
+func startKismet(t *testing.T, kismet, monitor string) *kismetRuntime {
+	t.Helper()
+	// Kismet reads its HTTP port from the global kismet_httpd.conf include and
+	// does not reliably honour a later httpd_port override. Use the standard
+	// port and skip earlier if another instance owns it.
+	const port = 2501
+	home := t.TempDir()
+	logDir := t.TempDir()
+	const user = "wifimap-e2e"
+	const pass = "wifimap-e2e"
+
+	baseConfig, err := os.ReadFile("/etc/kismet/kismet.conf")
+	if err != nil {
+		t.Fatalf("read Kismet base config: %v", err)
+	}
+	configPath := filepath.Join(home, "kismet.conf")
+	config := string(baseConfig) +
+		"\nhttpd_username=" + user +
+		"\nhttpd_password=" + pass +
+		"\nhttpd_bind_address=127.0.0.1" +
+		"\nhttpd_port=" + fmt.Sprint(port) + "\n"
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var output strings.Builder
+	cmd := exec.Command(kismet,
+		"-c", monitor+":name=e2e",
+		"-f", configPath,
+		"--no-ncurses-wrapper",
+		"--no-console-wrapper",
+		"--homedir", home,
+		"-T", "kismet,pcapng",
+		"-p", logDir,
+	)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Stdout = &output
+	cmd.Stderr = &output
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start Kismet: %v", err)
+	}
+	return &kismetRuntime{
+		cmd:    cmd,
+		port:   port,
+		User:   user,
+		Pass:   pass,
+		Home:   home,
+		LogDir: logDir,
+		Output: &output,
+	}
+}
+
+func (k *kismetRuntime) URL() string {
+	return fmt.Sprintf("http://127.0.0.1:%d", k.port)
+}
+
+func (k *kismetRuntime) Stop(t *testing.T) {
+	t.Helper()
+	if k == nil || k.cmd == nil {
+		return
+	}
+	stopProcessGroup(k.cmd)
+	_ = art.Write("kismet.log", []byte(k.Output.String()))
+	k.cmd = nil
+}
+
+func waitKismetDevices(ctx context.Context, runtime *kismetRuntime, timeout time.Duration, requireAPs bool) (int, int, error) {
+	deadline := time.Now().Add(timeout)
+	var lastAPs, lastClients int
+	for {
+		aps, clients, err := kismetDeviceCounts(ctx, runtime)
+		if err == nil {
+			lastAPs, lastClients = aps, clients
+			if aps > 0 || !requireAPs {
+				return aps, clients, nil
+			}
+		}
+		if time.Now().After(deadline) {
+			if err != nil {
+				return lastAPs, lastClients, err
+			}
+			if !requireAPs {
+				return lastAPs, lastClients, nil
+			}
+			return lastAPs, lastClients, fmt.Errorf("no APs visible within %s", timeout)
+		}
+		select {
+		case <-ctx.Done():
+			return lastAPs, lastClients, ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
+func kismetDeviceCounts(ctx context.Context, runtime *kismetRuntime) (int, int, error) {
+	// Kismet's generic device dump is /devices/views/all/devices.json. The
+	// /devices/all/... namespace belongs to wifimap's own REST subset, not real
+	// Kismet.
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, runtime.URL()+"/devices/views/all/devices.json", nil)
+	if err != nil {
+		return 0, 0, err
+	}
+	request.SetBasicAuth(runtime.User, runtime.Pass)
+	response, err := (&http.Client{Timeout: 5 * time.Second}).Do(request)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return 0, 0, fmt.Errorf("Kismet devices HTTP %d", response.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, 16*1024*1024))
+	if err != nil {
+		return 0, 0, err
+	}
+	var devices []map[string]any
+	if len(strings.TrimSpace(string(data))) == 0 {
+		return 0, 0, nil
+	}
+	if err := json.Unmarshal(data, &devices); err != nil {
+		var wrapper struct {
+			Devices []map[string]any `json:"devices"`
+		}
+		if wrapperErr := json.Unmarshal(data, &wrapper); wrapperErr != nil {
+			return 0, 0, err
+		}
+		devices = wrapper.Devices
+	}
+	aps, clients := 0, 0
+	for _, device := range devices {
+		kind := strings.ToLower(fmt.Sprint(device["kismet.device.base.type"]))
+		if strings.Contains(kind, "client") {
+			clients++
+			continue
+		}
+		if strings.Contains(kind, "ap") || strings.Contains(kind, "access point") {
+			aps++
+		}
+	}
+	return aps, clients, nil
+}
+
+func kismetCaptureFiles(t *testing.T, dirs ...string) []string {
+	t.Helper()
+	var result []string
+	for _, dir := range dirs {
+		_ = filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+			if err != nil || entry == nil || entry.IsDir() {
+				return nil
+			}
+			name := entry.Name()
+			if !strings.HasSuffix(name, ".kismet") && !strings.HasSuffix(name, ".pcapng") {
+				return nil
+			}
+			info, err := entry.Info()
+			if err == nil && info.Size() > 0 {
+				result = append(result, path)
+			}
+			return nil
+		})
+	}
+	return result
+}
+
+type networkBaseline struct {
+	Profiles string
+	Status   string
+	Routes   string
+}
+
+func captureNetworkBaseline(t *testing.T, ctx context.Context, e *harness.Environment) networkBaseline {
+	t.Helper()
+	return networkBaseline{
+		Profiles: harness.CommandText(ctx, art, "nmcli", "-t", "-f", "NAME,UUID,TYPE", "connection", "show"),
+		Status:   harness.CommandText(ctx, art, "nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status"),
+		Routes:   harness.CommandText(ctx, art, "ip", "route"),
+	}
+}
+
+func verifyNetworkBaseline(t *testing.T, ctx context.Context, e *harness.Environment, before networkBaseline) {
+	t.Helper()
+	after := captureNetworkBaseline(t, ctx, e)
+	_ = art.Write("nm-after.txt", []byte(after.Profiles+"\n---\n"+after.Status+"\n"))
+	if !harness.ProfilesUnchanged(before.Profiles, after.Profiles) {
+		t.Errorf("NetworkManager connection profiles changed during Kismet capture")
+	}
+	if nm := harness.CommandText(ctx, art, "systemctl", "is-active", "NetworkManager"); strings.TrimSpace(nm) != "active" {
+		t.Errorf("NetworkManager is no longer active: %q", nm)
+	}
+	if !harness.LANConnected(ctx, art, e.LANIface) {
+		t.Errorf("LAN interface %s is no longer connected", e.LANIface)
+	}
+	if !harness.HasDefaultRoute(ctx, art) {
+		t.Errorf("default route disappeared during Kismet capture")
+	}
+}
+
+type networkWatch struct {
+	cancel context.CancelFunc
+	err    chan error
+	done   chan struct{}
+}
+
+func watchNetwork(parent context.Context, e *harness.Environment) *networkWatch {
+	ctx, cancel := context.WithCancel(parent)
+	watch := &networkWatch{
+		cancel: cancel,
+		err:    make(chan error, 1),
+		done:   make(chan struct{}),
+	}
+	go func() {
+		defer close(watch.done)
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if ctx.Err() != nil {
+					return
+				}
+				nm := harness.CommandText(ctx, art, "systemctl", "is-active", "NetworkManager")
+				if ctx.Err() != nil {
+					return
+				}
+				if strings.TrimSpace(nm) != "active" {
+					watch.err <- fmt.Errorf("NetworkManager became %q", nm)
+					return
+				}
+				connected := harness.LANConnected(ctx, art, e.LANIface)
+				if ctx.Err() != nil {
+					return
+				}
+				if !connected {
+					watch.err <- fmt.Errorf("LAN interface %s disconnected", e.LANIface)
+					return
+				}
+				hasRoute := harness.HasDefaultRoute(ctx, art)
+				if ctx.Err() != nil {
+					return
+				}
+				if !hasRoute {
+					watch.err <- fmt.Errorf("default route disappeared")
+					return
+				}
+			}
+		}
+	}()
+	return watch
+}
+
+func (w *networkWatch) Stop() error {
+	w.cancel()
+	<-w.done
+	select {
+	case err := <-w.err:
+		return err
+	default:
+		return nil
+	}
 }
 
 func TestWigleImport(t *testing.T) {
@@ -595,10 +1033,12 @@ type scanSummary struct {
 	SessionDir string `json:"session_dir"`
 	Backend    string `json:"backend"`
 	Stats      struct {
-		Scans        int64 `json:"scans"`
-		Observations int64 `json:"observations"`
-		Fixes        int64 `json:"fixes"`
-		Errors       int64 `json:"errors"`
+		Scans              int64 `json:"scans"`
+		Observations       int64 `json:"observations"`
+		Clients            int64 `json:"clients"`
+		ClientObservations int64 `json:"client_observations"`
+		Fixes              int64 `json:"fixes"`
+		Errors             int64 `json:"errors"`
 	} `json:"stats"`
 }
 
@@ -743,14 +1183,6 @@ func waitHTTPAuth(ctx context.Context, url, user, password string, timeout time.
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
-}
-
-func ensureManagedMode(t *testing.T, iface string) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	art.Run(ctx, "", "ip", "link", "set", iface, "down")
-	art.Run(ctx, "", "iw", "dev", iface, "set", "type", "managed")
 }
 
 func stopProcessGroup(cmd *exec.Cmd) {

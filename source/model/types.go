@@ -70,22 +70,41 @@ type CellObservation struct {
 	SeenMS       int64    `json:"seen_ms,omitempty"`
 }
 
-// ScanResult is a full poll result from a backend that can return both Wi-Fi
-// and cellular observations from the same scan cycle.
-type ScanResult struct {
-	APs   []Observation
-	Cells []CellObservation
+// ClientObservation is one Wi-Fi station sighting inside a scan batch.
+// Clients are discovered from monitor-mode frames; unlike APs they are
+// transient and their location is only the receiver position at sighting time.
+type ClientObservation struct {
+	MAC          string            `json:"mac"`
+	BSSID        string            `json:"bssid,omitempty"`
+	SSID         string            `json:"ssid,omitempty"`
+	ProbedSSIDs  []string          `json:"probed_ssids,omitempty"`
+	Channel      int               `json:"channel,omitempty"`
+	FrequencyMHz int               `json:"freq_mhz,omitempty"`
+	RSSIDBM      *int              `json:"rssi_dbm,omitempty"`
+	Randomized   bool              `json:"randomized,omitempty"`
+	SeenMS       int64             `json:"seen_ms,omitempty"`
+	Type         string            `json:"type,omitempty"`
+	ImportMeta   map[string]string `json:"import_meta,omitempty"`
 }
 
-// ScanBatch is one scan of one or more access points and cells.
+// ScanResult is a full poll result from a backend that can return Wi-Fi,
+// cellular and client observations from the same scan cycle.
+type ScanResult struct {
+	APs     []Observation
+	Cells   []CellObservation
+	Clients []ClientObservation
+}
+
+// ScanBatch is one scan of one or more access points, cells and clients.
 type ScanBatch struct {
-	V          int               `json:"v"`
-	TS         string            `json:"ts,omitempty"`
-	DurationMS int64             `json:"duration_ms,omitempty"`
-	Origin     string            `json:"origin,omitempty"`
-	Fix        *FixSummary       `json:"fix,omitempty"`
-	APs        []Observation     `json:"aps"`
-	Cells      []CellObservation `json:"cells,omitempty"`
+	V          int                 `json:"v"`
+	TS         string              `json:"ts,omitempty"`
+	DurationMS int64               `json:"duration_ms,omitempty"`
+	Origin     string              `json:"origin,omitempty"`
+	Fix        *FixSummary         `json:"fix,omitempty"`
+	APs        []Observation       `json:"aps"`
+	Cells      []CellObservation   `json:"cells,omitempty"`
+	Clients    []ClientObservation `json:"clients,omitempty"`
 }
 
 // GPSFix is one position sample written to gps.jsonl.

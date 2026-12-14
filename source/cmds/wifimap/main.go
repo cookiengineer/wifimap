@@ -2355,7 +2355,7 @@ func (a *appState) loadWiFiFile(path string) error {
 	a.lastViewportValid = false
 	a.updateAPList()
 	a.updateMap(&result)
-	a.setStatus(fmt.Sprintf("%d session access points", len(result.APs)))
+	a.setStatus(fmt.Sprintf("%d session access points, %d clients", len(result.APs), len(result.Clients)))
 	return nil
 }
 
@@ -3064,8 +3064,9 @@ func (a *appState) finishScan(waitErr error) {
 		SessionID  string `json:"session_id"`
 		SessionDir string `json:"session_dir"`
 		Stats      struct {
-			Scans        int64 `json:"scans"`
-			Observations int64 `json:"observations"`
+			Scans              int64 `json:"scans"`
+			Observations       int64 `json:"observations"`
+			ClientObservations int64 `json:"client_observations"`
 		} `json:"stats"`
 	}
 	if err := json.Unmarshal([]byte(lastJSONLine(a.scanOutput.String())), &summary); err != nil {
@@ -3079,7 +3080,8 @@ func (a *appState) finishScan(waitErr error) {
 			a.refreshPointsCache()
 		}
 	}
-	a.setStatus(fmt.Sprintf("scan finished: %d APs in %d scans", summary.Stats.Observations, summary.Stats.Scans))
+	a.setStatus(fmt.Sprintf("scan finished: %d APs, %d clients in %d scans",
+		summary.Stats.Observations, summary.Stats.ClientObservations, summary.Stats.Scans))
 }
 
 func (a *appState) setStatus(text string) {

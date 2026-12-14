@@ -23,6 +23,9 @@ access. Online lookups are optional and disabled by default.
 - Allows to search for European cities, and allows the download of `.pmtiles` files.
 - Supports multiple Wi-Fi scanners like `iw` (requires root), NetworkManager's `nmcli`
   (percentage signal), and Kismet's REST API.
+- Kismet monitor-mode captures also record Wi-Fi client sightings (associated BSSID,
+  probed SSIDs, RSSI and MAC-randomisation flag) alongside access points. Client
+  data stays out of WiGLE CSV exports because WiGLE 1.6 has no client row type.
 - Supports multiple GPS sources like `gpsd`, GeoClue2, and an automatic mode.
 - Includes a companion Android app for USB-tethered gpsd/Kismet live sensing or
   standalone Wi-Fi + GSM/LTE recording.

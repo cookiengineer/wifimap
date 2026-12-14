@@ -1,0 +1,75 @@
+[
+	{
+		"kismet.device.base.key": "ap-1",
+		"kismet.device.base.macaddr": "AA:BB:CC:DD:EE:01",
+		"kismet.device.base.name": "Test AP",
+		"kismet.device.base.type": "Wi-Fi AP",
+		"kismet.device.base.phyname": "IEEE802.11",
+		"kismet.device.base.channel": 6,
+		"kismet.device.base.frequency": 2437,
+		"kismet.device.base.first_time": 100,
+		"kismet.device.base.last_time": 120,
+		"kismet.device.base.crypt": "WPA2-PSK",
+		"kismet.device.base.signal": {
+			"kismet.common.signal.last_signal": -45
+		},
+		"dot11.device": {
+			"dot11.device.associated_client_map": {
+				"A4:BB:CC:DD:EE:10": {
+					"dot11.client.last_time": 119
+				}
+			}
+		}
+	},
+	{
+		"kismet.device.base.key": "client-1",
+		"kismet.device.base.macaddr": "A4:BB:CC:DD:EE:10",
+		"kismet.device.base.name": "",
+		"kismet.device.base.type": "Wi-Fi Client",
+		"kismet.device.base.phyname": "IEEE802.11",
+		"kismet.device.base.channel": 6,
+		"kismet.device.base.frequency": 2437,
+		"kismet.device.base.first_time": 105,
+		"kismet.device.base.last_time": 120,
+		"kismet.device.base.signal": {
+			"kismet.common.signal.last_signal": -61
+		},
+		"dot11.device": {
+			"dot11.device.last_bssid": "AA:BB:CC:DD:EE:01",
+			"dot11.device.num_probed_ssids": 2,
+			"dot11.device.probed_ssid_map": {
+				"first": {
+					"dot11.probedssid.ssid": "HomeNet",
+					"dot11.probedssid.first_time": 106,
+					"dot11.probedssid.last_time": 118
+				},
+				"second": {
+					"dot11.probedssid.ssid": "CafeNet",
+					"dot11.probedssid.first_time": 110,
+					"dot11.probedssid.last_time": 120
+				}
+			}
+		}
+	},
+	{
+		"kismet.device.base.key": "client-2",
+		"kismet.device.base.macaddr": "02:11:22:33:44:55",
+		"kismet.device.base.name": "Phone",
+		"kismet.device.base.type": "Wi-Fi Client",
+		"kismet.device.base.phyname": "IEEE802.11",
+		"kismet.device.base.channel": 11,
+		"kismet.device.base.frequency": 2462,
+		"kismet.device.base.last_time": 121,
+		"kismet.device.base.signal": {
+			"kismet.common.signal.last_signal": -70
+		}
+	},
+	{
+		"kismet.device.base.key": "bt-1",
+		"kismet.device.base.macaddr": "AA:BB:CC:DD:EE:30",
+		"kismet.device.base.name": "Bluetooth",
+		"kismet.device.base.type": "Bluetooth Device",
+		"kismet.device.base.phyname": "Bluetooth",
+		"kismet.device.base.last_time": 122
+	}
+]

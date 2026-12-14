@@ -17,37 +17,39 @@ import (
 
 // Summary describes what an Android JSONL import did.
 type Summary struct {
-	File         string            `json:"file,omitempty"`
-	Session      string            `json:"session,omitempty"`
-	Schema       string            `json:"schema,omitempty"`
-	StartedAt    string            `json:"started_at,omitempty"`
-	EndedAt      string            `json:"ended_at,omitempty"`
-	Status       string            `json:"status,omitempty"`
-	App          string            `json:"app,omitempty"`
-	Device       map[string]string `json:"device,omitempty"`
-	GPSRecords   int64             `json:"gps_records"`
-	ScanRecords  int64             `json:"scan_records"`
-	APRecords    int64             `json:"ap_records"`
-	CellRecords  int64             `json:"cell_records"`
-	SkippedLines int64             `json:"skipped_lines"`
-	Warnings     []string          `json:"warnings,omitempty"`
+	File          string            `json:"file,omitempty"`
+	Session       string            `json:"session,omitempty"`
+	Schema        string            `json:"schema,omitempty"`
+	StartedAt     string            `json:"started_at,omitempty"`
+	EndedAt       string            `json:"ended_at,omitempty"`
+	Status        string            `json:"status,omitempty"`
+	App           string            `json:"app,omitempty"`
+	Device        map[string]string `json:"device,omitempty"`
+	GPSRecords    int64             `json:"gps_records"`
+	ScanRecords   int64             `json:"scan_records"`
+	APRecords     int64             `json:"ap_records"`
+	CellRecords   int64             `json:"cell_records"`
+	ClientRecords int64             `json:"client_records"`
+	SkippedLines  int64             `json:"skipped_lines"`
+	Warnings      []string          `json:"warnings,omitempty"`
 }
 
 type recordHeader struct {
-	V           int               `json:"v"`
-	Kind        string            `json:"kind"`
-	Schema      string            `json:"schema,omitempty"`
-	Session     string            `json:"session,omitempty"`
-	StartedAt   string            `json:"started_at,omitempty"`
-	EndedAt     string            `json:"ts,omitempty"`
-	Status      string            `json:"status,omitempty"`
-	App         string            `json:"app,omitempty"`
-	Device      map[string]string `json:"device,omitempty"`
-	Settings    json.RawMessage   `json:"settings,omitempty"`
-	GPSRecords  int64             `json:"gps_records,omitempty"`
-	ScanRecords int64             `json:"scan_records,omitempty"`
-	APRecords   int64             `json:"ap_records,omitempty"`
-	CellRecords int64             `json:"cell_records,omitempty"`
+	V             int               `json:"v"`
+	Kind          string            `json:"kind"`
+	Schema        string            `json:"schema,omitempty"`
+	Session       string            `json:"session,omitempty"`
+	StartedAt     string            `json:"started_at,omitempty"`
+	EndedAt       string            `json:"ts,omitempty"`
+	Status        string            `json:"status,omitempty"`
+	App           string            `json:"app,omitempty"`
+	Device        map[string]string `json:"device,omitempty"`
+	Settings      json.RawMessage   `json:"settings,omitempty"`
+	GPSRecords    int64             `json:"gps_records,omitempty"`
+	ScanRecords   int64             `json:"scan_records,omitempty"`
+	APRecords     int64             `json:"ap_records,omitempty"`
+	CellRecords   int64             `json:"cell_records,omitempty"`
+	ClientRecords int64             `json:"client_records,omitempty"`
 }
 
 // ImportJSONL streams an Android session JSONL file into writer. When writer
@@ -125,6 +127,7 @@ func ImportJSONL(ctx context.Context, path string, writer *store.SessionWriter) 
 			summary.ScanRecords++
 			summary.APRecords += int64(len(batch.APs))
 			summary.CellRecords += int64(len(batch.Cells))
+			summary.ClientRecords += int64(len(batch.Clients))
 		case "session_end":
 			summary.EndedAt = header.EndedAt
 			summary.Status = header.Status
@@ -139,6 +142,9 @@ func ImportJSONL(ctx context.Context, path string, writer *store.SessionWriter) 
 			}
 			if header.CellRecords > 0 {
 				summary.CellRecords = header.CellRecords
+			}
+			if header.ClientRecords > 0 {
+				summary.ClientRecords = header.ClientRecords
 			}
 		default:
 			summary.SkippedLines++

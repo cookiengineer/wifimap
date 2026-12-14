@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 )
@@ -94,6 +96,75 @@ func TestScanAndDedupe(t *testing.T) {
 	}
 	if len(third) != 0 {
 		t.Fatalf("expected no new observations, got %+v", third)
+	}
+}
+
+func TestClientParsingFixture(t *testing.T) {
+	fixture := filepath.Join("testdata", "clients.json")
+	data, err := os.ReadFile(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(data)
+	}))
+	defer server.Close()
+
+	backend := New(Options{Address: server.URL, Timeout: 0})
+	result, err := backend.ScanAll(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.APs) != 1 {
+		t.Fatalf("got %d APs, want 1: %+v", len(result.APs), result.APs)
+	}
+	if len(result.Clients) != 2 {
+		t.Fatalf("got %d clients, want 2: %+v", len(result.Clients), result.Clients)
+	}
+
+	client := result.Clients[0]
+	if client.MAC != "02:11:22:33:44:55" {
+		t.Fatalf("clients are not sorted by MAC: %+v", result.Clients)
+	}
+	if !client.Randomized {
+		t.Fatalf("randomized client not flagged: %+v", client)
+	}
+	if client.SSID != "Phone" {
+		t.Fatalf("client name fallback = %q, want Phone", client.SSID)
+	}
+
+	client = result.Clients[1]
+	if client.MAC != "a4:bb:cc:dd:ee:10" {
+		t.Fatalf("unexpected client MAC: %+v", client)
+	}
+	if client.BSSID != "aa:bb:cc:dd:ee:01" {
+		t.Fatalf("unexpected client BSSID: %+v", client)
+	}
+	if client.RSSIDBM == nil || *client.RSSIDBM != -61 {
+		t.Fatalf("unexpected client RSSI: %+v", client.RSSIDBM)
+	}
+	if client.Channel != 6 || client.FrequencyMHz != 2437 {
+		t.Fatalf("unexpected client channel: %+v", client)
+	}
+	if client.Randomized {
+		t.Fatalf("globally administered client flagged as randomized: %+v", client)
+	}
+	if len(client.ProbedSSIDs) != 2 ||
+		client.ProbedSSIDs[0] != "CafeNet" ||
+		client.ProbedSSIDs[1] != "HomeNet" {
+		t.Fatalf("unexpected probed SSIDs: %+v", client.ProbedSSIDs)
+	}
+	if client.SSID != "CafeNet" {
+		t.Fatalf("client SSID = %q, want CafeNet", client.SSID)
+	}
+
+	second, err := backend.ScanAll(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second.Clients) != 0 || len(second.APs) != 0 {
+		t.Fatalf("expected deduplicated second poll, got %+v", second)
 	}
 }
 

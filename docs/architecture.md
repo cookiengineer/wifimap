@@ -212,6 +212,9 @@ permissions where credentials or raw data may be present.
 
 - `model.Version` is `1` for persisted observation, fix, and session records.
 - `ScanBatch` has an optional `cells` array for GSM/WCDMA/LTE/CDMA/NR observations.
+- `ScanBatch` has an optional `clients` array for monitor-mode Wi-Fi client
+  sightings. `wifi.json` exposes derived `clients` summaries; they are transient
+  sightings and are not given fixed-device position estimates.
 - Sessions use the `wifimap/session/v1` schema.
 - Points documents and sidecars use `wifimap/points/v1`.
 - Atlas metadata uses `wifimap/atlas/v1`.
